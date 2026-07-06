@@ -68,6 +68,7 @@ export interface Assessment {
   highest_score: number;
   category: Category;
   position: number;
+  notes?: string | null;
 }
 
 export interface ScoreMap {
