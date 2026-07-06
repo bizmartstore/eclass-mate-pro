@@ -92,6 +92,7 @@ export interface ClassRecordSheetProps {
     middle_name?: string | null;
     sex?: string | null;
   }>;
+  onEditAssessment?: (aid: string) => void;
   byCat: { WW: Assessment[]; PT: Assessment[]; ST: Assessment[] };
   scoreMap: Record<string, Record<string, number | null>>;
   weights: Weights;
