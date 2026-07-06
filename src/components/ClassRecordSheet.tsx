@@ -112,6 +112,7 @@ export function ClassRecordSheet({
   trans,
   onSaveScore,
   onDeleteAssessment,
+  onEditAssessment,
 }: ClassRecordSheetProps) {
   const activeCats = (["WW", "PT", "ST"] as Category[]).filter(
     (c) => c !== "ST" || weights.st > 0,
