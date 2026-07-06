@@ -562,11 +562,17 @@ function TermGrid({
     };
   }, [assessments]);
 
+  const CAT_CAP: Partial<Record<Category, number>> = { WW: 5, PT: 3 };
+
   const addAssessment = useMutation({
-    mutationFn: async ({ category, name, hps }: { category: Category; name: string; hps: number }) => {
+    mutationFn: async ({ category, name, hps, notes }: { category: Category; name: string; hps: number; notes: string }) => {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) throw new Error("Not signed in");
-      const pos = (assessments as Assessment[]).filter((a) => a.category === category).length;
+      const existing = (assessments as Assessment[]).filter((a) => a.category === category);
+      const cap = CAT_CAP[category];
+      if (cap && existing.length >= cap) {
+        throw new Error(`Maximum of ${cap} ${category === "WW" ? "quizzes" : "performance tasks"} per term.`);
+      }
       const { error } = await supabase.from("assessments").insert({
         teacher_id: u.user.id,
         section_id: sectionId,
@@ -574,11 +580,22 @@ function TermGrid({
         category,
         name,
         highest_score: hps,
-        position: pos,
+        position: existing.length,
+        notes: notes || null,
       });
       if (error) throw error;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["assessments", sectionId, term] }),
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const editAssessment = useMutation({
+    mutationFn: async ({ id, name, notes }: { id: string; name: string; notes: string }) => {
+      const { error } = await supabase.from("assessments").update({ name, notes: notes || null }).eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["assessments", sectionId, term] }),
+    onError: (e: Error) => toast.error(e.message),
   });
 
   const delAssessment = useMutation({
@@ -591,6 +608,9 @@ function TermGrid({
       qc.invalidateQueries({ queryKey: ["scores", sectionId, term] });
     },
   });
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editingAssessment = (assessments as Assessment[]).find((a) => a.id === editingId) ?? null;
 
   const saveScore = useCallback(
     async (studentId: string, assessmentId: string, score: number | null) => {
