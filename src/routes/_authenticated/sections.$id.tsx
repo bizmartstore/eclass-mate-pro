@@ -639,14 +639,25 @@ function TermGrid({
   return (
     <div className="mt-4 space-y-4">
       <div className="flex items-center gap-2 flex-wrap print:hidden">
-        <AddAssessmentButton category="WW" onAdd={(name, hps) => addAssessment.mutate({ category: "WW", name, hps })} />
-        <AddAssessmentButton category="PT" onAdd={(name, hps) => addAssessment.mutate({ category: "PT", name, hps })} />
+        <AddAssessmentButton
+          category="WW"
+          disabled={byCat.WW.length >= 5}
+          onAdd={(name, hps, notes) => addAssessment.mutate({ category: "WW", name, hps, notes })}
+        />
+        <AddAssessmentButton
+          category="PT"
+          disabled={byCat.PT.length >= 3}
+          onAdd={(name, hps, notes) => addAssessment.mutate({ category: "PT", name, hps, notes })}
+        />
         {weights.st > 0 && (
-          <AddAssessmentButton category="ST" onAdd={(name, hps) => addAssessment.mutate({ category: "ST", name, hps })} />
+          <AddAssessmentButton
+            category="ST"
+            onAdd={(name, hps, notes) => addAssessment.mutate({ category: "ST", name, hps, notes })}
+          />
         )}
         <div className="ml-auto flex items-center gap-2">
           <span className="text-xs text-muted-foreground">
-            Weights: WW {weights.ww * 100}% • PT {weights.pt * 100}% • ST {weights.st === 0 ? "N/A" : `${weights.st * 100}%`}
+            Max 5 quizzes • Max 3 performance • Weights: WW {weights.ww * 100}% • PT {weights.pt * 100}% • ST {weights.st === 0 ? "N/A" : `${weights.st * 100}%`}
           </span>
           <Button size="sm" variant="outline" onClick={() => window.print()}>
             <Printer className="h-4 w-4 mr-1" /> Print Class Record
@@ -666,21 +677,43 @@ function TermGrid({
           trans={trans}
           onSaveScore={saveScore}
           onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
+          onEditAssessment={(aid) => setEditingId(aid)}
         />
       </Card>
+
+      <EditAssessmentDialog
+        assessment={editingAssessment}
+        onClose={() => setEditingId(null)}
+        onSave={(name, notes) => {
+          if (!editingId) return;
+          editAssessment.mutate(
+            { id: editingId, name, notes },
+            { onSuccess: () => setEditingId(null) },
+          );
+        }}
+      />
     </div>
   );
 }
 
-function AddAssessmentButton({ category, onAdd }: { category: Category; onAdd: (name: string, hps: number) => void }) {
+function AddAssessmentButton({
+  category,
+  onAdd,
+  disabled,
+}: {
+  category: Category;
+  onAdd: (name: string, hps: number, notes: string) => void;
+  disabled?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [hps, setHps] = useState("100");
+  const [notes, setNotes] = useState("");
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline">
+        <Button size="sm" variant="outline" disabled={disabled}>
           <Plus className="h-3 w-3 mr-1" /> Add {CAT_LABEL[category]}
         </Button>
       </DialogTrigger>
@@ -688,15 +721,66 @@ function AddAssessmentButton({ category, onAdd }: { category: Category; onAdd: (
         <DialogHeader><DialogTitle>New {CAT_LABEL[category]} column</DialogTitle></DialogHeader>
         <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Quiz 1" /></Field>
         <Field label="Highest Possible Score"><Input type="number" value={hps} onChange={(e) => setHps(e.target.value)} /></Field>
+        <Field label="Note (shown on hover, not printed)">
+          <textarea
+            className="w-full min-h-[80px] rounded-md border border-input bg-background px-3 py-2 text-sm"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="e.g. Chapter 1 quiz on cell biology"
+          />
+        </Field>
         <DialogFooter>
           <Button
             onClick={() => {
               const h = Number(hps);
               if (!name || !h || h <= 0) { toast.error("Invalid"); return; }
-              onAdd(name, h);
-              setName(""); setHps("100"); setOpen(false);
+              onAdd(name, h, notes);
+              setName(""); setHps("100"); setNotes(""); setOpen(false);
             }}
           >Add</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditAssessmentDialog({
+  assessment,
+  onClose,
+  onSave,
+}: {
+  assessment: Assessment | null;
+  onClose: () => void;
+  onSave: (name: string, notes: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [notes, setNotes] = useState("");
+  const open = !!assessment;
+
+  useEffect(() => {
+    if (assessment) {
+      setName(assessment.name);
+      setNotes(assessment.notes ?? "");
+    }
+  }, [assessment]);
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Edit column</DialogTitle></DialogHeader>
+        <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label="Note (shown on hover, not printed)">
+          <textarea
+            className="w-full min-h-[100px] rounded-md border border-input bg-background px-3 py-2 text-sm"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </Field>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => { if (!name.trim()) { toast.error("Name required"); return; } onSave(name.trim(), notes); }}>
+            Save
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
