@@ -92,6 +92,7 @@ export interface ClassRecordSheetProps {
     middle_name?: string | null;
     sex?: string | null;
   }>;
+  onEditAssessment?: (aid: string) => void;
   byCat: { WW: Assessment[]; PT: Assessment[]; ST: Assessment[] };
   scoreMap: Record<string, Record<string, number | null>>;
   weights: Weights;
@@ -111,6 +112,7 @@ export function ClassRecordSheet({
   trans,
   onSaveScore,
   onDeleteAssessment,
+  onEditAssessment,
 }: ClassRecordSheetProps) {
   const activeCats = (["WW", "PT", "ST"] as Category[]).filter(
     (c) => c !== "ST" || weights.st > 0,
@@ -321,19 +323,35 @@ export function ClassRecordSheet({
               {activeCats.map((cat) => (
                 <Fragment key={cat}>
                   {byCat[cat].map((a, i) => (
-                    <th key={a.id} className={`${thCell} min-w-[36px]`} title={a.name}>
+                    <th
+                      key={a.id}
+                      className={`${thCell} min-w-[36px] relative group`}
+                      title={a.notes ? `${a.name}\n\n${a.notes}` : a.name}
+                    >
                       <div>{assessmentColumnLabel(cat, i, byCat[cat].length)}</div>
-                      {onDeleteAssessment && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (confirm(`Delete ${a.name}?`)) onDeleteAssessment(a.id);
-                          }}
-                          className="text-destructive text-[9px] hover:underline print:hidden"
-                        >
-                          ×
-                        </button>
-                      )}
+                      <div className="flex justify-center gap-1 print:hidden">
+                        {onEditAssessment && (
+                          <button
+                            type="button"
+                            onClick={() => onEditAssessment(a.id)}
+                            className="text-primary text-[9px] hover:underline"
+                            title="Edit name / notes"
+                          >
+                            ✎
+                          </button>
+                        )}
+                        {onDeleteAssessment && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (confirm(`Delete ${a.name}?`)) onDeleteAssessment(a.id);
+                            }}
+                            className="text-destructive text-[9px] hover:underline"
+                          >
+                            ×
+                          </button>
+                        )}
+                      </div>
                     </th>
                   ))}
                   <th className={`${thCell} min-w-[40px]`}>Total</th>

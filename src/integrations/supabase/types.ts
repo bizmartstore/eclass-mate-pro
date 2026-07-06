@@ -21,6 +21,7 @@ export type Database = {
           highest_score: number
           id: string
           name: string
+          notes: string | null
           position: number
           section_id: string
           teacher_id: string
@@ -33,6 +34,7 @@ export type Database = {
           highest_score?: number
           id?: string
           name: string
+          notes?: string | null
           position?: number
           section_id: string
           teacher_id: string
@@ -45,6 +47,7 @@ export type Database = {
           highest_score?: number
           id?: string
           name?: string
+          notes?: string | null
           position?: number
           section_id?: string
           teacher_id?: string

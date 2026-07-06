@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect } from "react";
 import { toast } from "sonner";
 import {
   Plus,
@@ -83,12 +83,13 @@ function SectionDetail() {
       </div>
 
       <Tabs defaultValue="students">
-        <TabsList className="grid grid-cols-3 md:grid-cols-6 w-full print:hidden">
+        <TabsList className="grid grid-cols-4 md:grid-cols-7 w-full print:hidden">
           <TabsTrigger value="students">Students</TabsTrigger>
           <TabsTrigger value="input">Input Data</TabsTrigger>
           <TabsTrigger value="t1">Term 1</TabsTrigger>
           <TabsTrigger value="t2">Term 2</TabsTrigger>
           <TabsTrigger value="t3">Term 3</TabsTrigger>
+          <TabsTrigger value="checker">Score Checker</TabsTrigger>
           <TabsTrigger value="summary">Summary</TabsTrigger>
         </TabsList>
         <TabsContent value="students"><StudentsTab sectionId={id} /></TabsContent>
@@ -96,6 +97,7 @@ function SectionDetail() {
         <TabsContent value="t1"><TermGrid section={section} term={1} subjectType={section.subject_type as SubjectType} /></TabsContent>
         <TabsContent value="t2"><TermGrid section={section} term={2} subjectType={section.subject_type as SubjectType} /></TabsContent>
         <TabsContent value="t3"><TermGrid section={section} term={3} subjectType={section.subject_type as SubjectType} /></TabsContent>
+        <TabsContent value="checker"><ScoreCheckerTab sectionId={id} subjectType={section.subject_type as SubjectType} /></TabsContent>
         <TabsContent value="summary"><SummaryTab sectionId={id} subjectType={section.subject_type as SubjectType} /></TabsContent>
       </Tabs>
     </div>
@@ -560,11 +562,17 @@ function TermGrid({
     };
   }, [assessments]);
 
+  const CAT_CAP: Partial<Record<Category, number>> = { WW: 5, PT: 3 };
+
   const addAssessment = useMutation({
-    mutationFn: async ({ category, name, hps }: { category: Category; name: string; hps: number }) => {
+    mutationFn: async ({ category, name, hps, notes }: { category: Category; name: string; hps: number; notes: string }) => {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) throw new Error("Not signed in");
-      const pos = (assessments as Assessment[]).filter((a) => a.category === category).length;
+      const existing = (assessments as Assessment[]).filter((a) => a.category === category);
+      const cap = CAT_CAP[category];
+      if (cap && existing.length >= cap) {
+        throw new Error(`Maximum of ${cap} ${category === "WW" ? "quizzes" : "performance tasks"} per term.`);
+      }
       const { error } = await supabase.from("assessments").insert({
         teacher_id: u.user.id,
         section_id: sectionId,
@@ -572,11 +580,22 @@ function TermGrid({
         category,
         name,
         highest_score: hps,
-        position: pos,
+        position: existing.length,
+        notes: notes || null,
       });
       if (error) throw error;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["assessments", sectionId, term] }),
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const editAssessment = useMutation({
+    mutationFn: async ({ id, name, notes }: { id: string; name: string; notes: string }) => {
+      const { error } = await supabase.from("assessments").update({ name, notes: notes || null }).eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["assessments", sectionId, term] }),
+    onError: (e: Error) => toast.error(e.message),
   });
 
   const delAssessment = useMutation({
@@ -589,6 +608,9 @@ function TermGrid({
       qc.invalidateQueries({ queryKey: ["scores", sectionId, term] });
     },
   });
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editingAssessment = (assessments as Assessment[]).find((a) => a.id === editingId) ?? null;
 
   const saveScore = useCallback(
     async (studentId: string, assessmentId: string, score: number | null) => {
@@ -617,14 +639,25 @@ function TermGrid({
   return (
     <div className="mt-4 space-y-4">
       <div className="flex items-center gap-2 flex-wrap print:hidden">
-        <AddAssessmentButton category="WW" onAdd={(name, hps) => addAssessment.mutate({ category: "WW", name, hps })} />
-        <AddAssessmentButton category="PT" onAdd={(name, hps) => addAssessment.mutate({ category: "PT", name, hps })} />
+        <AddAssessmentButton
+          category="WW"
+          disabled={byCat.WW.length >= 5}
+          onAdd={(name, hps, notes) => addAssessment.mutate({ category: "WW", name, hps, notes })}
+        />
+        <AddAssessmentButton
+          category="PT"
+          disabled={byCat.PT.length >= 3}
+          onAdd={(name, hps, notes) => addAssessment.mutate({ category: "PT", name, hps, notes })}
+        />
         {weights.st > 0 && (
-          <AddAssessmentButton category="ST" onAdd={(name, hps) => addAssessment.mutate({ category: "ST", name, hps })} />
+          <AddAssessmentButton
+            category="ST"
+            onAdd={(name, hps, notes) => addAssessment.mutate({ category: "ST", name, hps, notes })}
+          />
         )}
         <div className="ml-auto flex items-center gap-2">
           <span className="text-xs text-muted-foreground">
-            Weights: WW {weights.ww * 100}% • PT {weights.pt * 100}% • ST {weights.st === 0 ? "N/A" : `${weights.st * 100}%`}
+            Max 5 quizzes • Max 3 performance • Weights: WW {weights.ww * 100}% • PT {weights.pt * 100}% • ST {weights.st === 0 ? "N/A" : `${weights.st * 100}%`}
           </span>
           <Button size="sm" variant="outline" onClick={() => window.print()}>
             <Printer className="h-4 w-4 mr-1" /> Print Class Record
@@ -644,21 +677,43 @@ function TermGrid({
           trans={trans}
           onSaveScore={saveScore}
           onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
+          onEditAssessment={(aid) => setEditingId(aid)}
         />
       </Card>
+
+      <EditAssessmentDialog
+        assessment={editingAssessment}
+        onClose={() => setEditingId(null)}
+        onSave={(name, notes) => {
+          if (!editingId) return;
+          editAssessment.mutate(
+            { id: editingId, name, notes },
+            { onSuccess: () => setEditingId(null) },
+          );
+        }}
+      />
     </div>
   );
 }
 
-function AddAssessmentButton({ category, onAdd }: { category: Category; onAdd: (name: string, hps: number) => void }) {
+function AddAssessmentButton({
+  category,
+  onAdd,
+  disabled,
+}: {
+  category: Category;
+  onAdd: (name: string, hps: number, notes: string) => void;
+  disabled?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [hps, setHps] = useState("100");
+  const [notes, setNotes] = useState("");
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline">
+        <Button size="sm" variant="outline" disabled={disabled}>
           <Plus className="h-3 w-3 mr-1" /> Add {CAT_LABEL[category]}
         </Button>
       </DialogTrigger>
@@ -666,15 +721,66 @@ function AddAssessmentButton({ category, onAdd }: { category: Category; onAdd: (
         <DialogHeader><DialogTitle>New {CAT_LABEL[category]} column</DialogTitle></DialogHeader>
         <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Quiz 1" /></Field>
         <Field label="Highest Possible Score"><Input type="number" value={hps} onChange={(e) => setHps(e.target.value)} /></Field>
+        <Field label="Note (shown on hover, not printed)">
+          <textarea
+            className="w-full min-h-[80px] rounded-md border border-input bg-background px-3 py-2 text-sm"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="e.g. Chapter 1 quiz on cell biology"
+          />
+        </Field>
         <DialogFooter>
           <Button
             onClick={() => {
               const h = Number(hps);
               if (!name || !h || h <= 0) { toast.error("Invalid"); return; }
-              onAdd(name, h);
-              setName(""); setHps("100"); setOpen(false);
+              onAdd(name, h, notes);
+              setName(""); setHps("100"); setNotes(""); setOpen(false);
             }}
           >Add</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditAssessmentDialog({
+  assessment,
+  onClose,
+  onSave,
+}: {
+  assessment: Assessment | null;
+  onClose: () => void;
+  onSave: (name: string, notes: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [notes, setNotes] = useState("");
+  const open = !!assessment;
+
+  useEffect(() => {
+    if (assessment) {
+      setName(assessment.name);
+      setNotes(assessment.notes ?? "");
+    }
+  }, [assessment]);
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>Edit column</DialogTitle></DialogHeader>
+        <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <Field label="Note (shown on hover, not printed)">
+          <textarea
+            className="w-full min-h-[100px] rounded-md border border-input bg-background px-3 py-2 text-sm"
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </Field>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => { if (!name.trim()) { toast.error("Name required"); return; } onSave(name.trim(), notes); }}>
+            Save
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -795,4 +901,215 @@ function SummaryTab({ sectionId, subjectType }: { sectionId: string; subjectType
 
 function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
   return <div className={`space-y-1 ${className ?? ""}`}><Label className="text-xs">{label}</Label>{children}</div>;
+}
+
+/* -------------------- Score Checker -------------------- */
+
+function ScoreCheckerTab({ sectionId, subjectType }: { sectionId: string; subjectType: SubjectType }) {
+  const weights = getWeights(subjectType);
+  const [term, setTerm] = useState("1");
+  const [studentId, setStudentId] = useState<string>("");
+  const [search, setSearch] = useState("");
+
+  const { data: students = [] } = useQuery({
+    queryKey: ["students", sectionId],
+    queryFn: async () => {
+      const { data, error } = await supabase.from("students").select("*").eq("section_id", sectionId).order("last_name");
+      if (error) throw error;
+      return data;
+    },
+  });
+
+  const termNum = Number(term);
+
+  const { data: assessments = [] } = useQuery({
+    queryKey: ["assessments", sectionId, termNum],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("assessments")
+        .select("*")
+        .eq("section_id", sectionId)
+        .eq("term", termNum)
+        .order("category")
+        .order("position");
+      if (error) throw error;
+      return data as Assessment[];
+    },
+  });
+
+  const { data: scoresRaw = [] } = useQuery({
+    queryKey: ["scores-checker", sectionId, termNum, studentId],
+    queryFn: async () => {
+      if (!studentId || !assessments.length) return [];
+      const aids = (assessments as Assessment[]).map((a) => a.id);
+      const { data, error } = await supabase
+        .from("student_scores")
+        .select("*")
+        .eq("student_id", studentId)
+        .in("assessment_id", aids);
+      if (error) throw error;
+      return data;
+    },
+    enabled: !!studentId && assessments.length > 0,
+  });
+
+  const { data: trans = [] } = useQuery({
+    queryKey: ["transmutation"],
+    queryFn: async () => {
+      const { data } = await supabase.from("transmutation_table").select("min_initial,max_initial,transmuted").order("max_initial", { ascending: false });
+      return (data ?? []) as TransmutationRow[];
+    },
+  });
+
+  const scoreMap: Record<string, number | null> = useMemo(() => {
+    const m: Record<string, number | null> = {};
+    for (const r of scoresRaw as any[]) m[r.assessment_id] = r.score;
+    return m;
+  }, [scoresRaw]);
+
+  const byCat = useMemo(() => {
+    const a = assessments as Assessment[];
+    return {
+      WW: a.filter((x) => x.category === "WW"),
+      PT: a.filter((x) => x.category === "PT"),
+      ST: a.filter((x) => x.category === "ST"),
+    };
+  }, [assessments]);
+
+  const filteredStudents = useMemo(() => {
+    const q = search.toLowerCase().trim();
+    return (students as any[]).filter((s) =>
+      !q ||
+      s.last_name.toLowerCase().includes(q) ||
+      s.first_name.toLowerCase().includes(q),
+    );
+  }, [students, search]);
+
+  const selected = (students as any[]).find((s) => s.id === studentId);
+  const termComp = selected ? computeTerm(scoreMap, byCat, weights, trans) : null;
+
+  const catLabel: Record<Category, string> = {
+    WW: "Written / Oral (Quizzes)",
+    PT: "Performance Tasks",
+    ST: "Summative Tests & Term Exam",
+  };
+
+  return (
+    <div className="space-y-4 mt-4">
+      <Card className="p-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <Field label="Term">
+            <Select value={term} onValueChange={(v) => setTerm(v)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="1">Term 1</SelectItem>
+                <SelectItem value="2">Term 2</SelectItem>
+                <SelectItem value="3">Term 3</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="Search Student">
+            <Input placeholder="Type name..." value={search} onChange={(e) => setSearch(e.target.value)} />
+          </Field>
+          <Field label="Select Student">
+            <Select value={studentId} onValueChange={setStudentId}>
+              <SelectTrigger><SelectValue placeholder="Choose student" /></SelectTrigger>
+              <SelectContent>
+                {filteredStudents.map((s: any) => (
+                  <SelectItem key={s.id} value={s.id}>
+                    {s.last_name}, {s.first_name}
+                  </SelectItem>
+                ))}
+                {!filteredStudents.length && (
+                  <div className="px-3 py-2 text-xs text-muted-foreground">No matches</div>
+                )}
+              </SelectContent>
+            </Select>
+          </Field>
+        </div>
+      </Card>
+
+      {!selected && (
+        <Card className="p-6 text-center text-sm text-muted-foreground">
+          Choose a term and student to view their scores.
+        </Card>
+      )}
+
+      {selected && (
+        <Card className="p-4 space-y-4">
+          <div>
+            <div className="text-lg font-bold">{selected.last_name}, {selected.first_name} {selected.middle_name ?? ""}</div>
+            <div className="text-xs text-muted-foreground">Term {termNum}</div>
+          </div>
+
+          {(["WW", "PT", "ST"] as Category[]).filter((c) => c !== "ST" || weights.st > 0).map((cat) => {
+            const list = byCat[cat];
+            const result =
+              cat === "WW" ? termComp?.ww : cat === "PT" ? termComp?.pt : termComp?.st;
+            return (
+              <div key={cat} className="border rounded-md overflow-hidden">
+                <div className="bg-muted px-3 py-2 font-semibold text-sm">{catLabel[cat]}</div>
+                <table className="w-full text-sm">
+                  <thead className="bg-muted/50 text-xs">
+                    <tr>
+                      <th className="text-left px-3 py-1.5">#</th>
+                      <th className="text-left px-3 py-1.5">Name</th>
+                      <th className="text-left px-3 py-1.5">Note</th>
+                      <th className="text-center px-3 py-1.5">Score</th>
+                      <th className="text-center px-3 py-1.5">Highest</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map((a, i) => {
+                      const sc = scoreMap[a.id];
+                      return (
+                        <tr key={a.id} className="border-t">
+                          <td className="px-3 py-1.5 text-muted-foreground">{i + 1}</td>
+                          <td className="px-3 py-1.5 font-medium">{a.name}</td>
+                          <td className="px-3 py-1.5 text-xs text-muted-foreground italic">{a.notes ?? ""}</td>
+                          <td className="px-3 py-1.5 text-center font-mono">{sc ?? "—"}</td>
+                          <td className="px-3 py-1.5 text-center font-mono">{a.highest_score}</td>
+                        </tr>
+                      );
+                    })}
+                    {!list.length && (
+                      <tr><td colSpan={5} className="text-center text-muted-foreground py-4 text-xs">No entries.</td></tr>
+                    )}
+                  </tbody>
+                  {result && result.hps > 0 && (
+                    <tfoot className="bg-muted/40 text-xs font-semibold">
+                      <tr>
+                        <td colSpan={3} className="px-3 py-1.5 text-right">Totals</td>
+                        <td className="px-3 py-1.5 text-center font-mono">{result.total} / {result.hps}</td>
+                        <td className="px-3 py-1.5 text-center font-mono">PS {result.ps.toFixed(2)} · WS {result.ws.toFixed(2)}</td>
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
+            );
+          })}
+
+          {termComp && (
+            <div className="grid grid-cols-3 gap-3 pt-2">
+              <div className="rounded border p-3 text-center">
+                <div className="text-xs text-muted-foreground">Initial Grade</div>
+                <div className="text-2xl font-bold">{termComp.initial > 0 ? termComp.initial.toFixed(2) : "—"}</div>
+              </div>
+              <div className="rounded border p-3 text-center bg-primary/5">
+                <div className="text-xs text-muted-foreground">Transmuted Grade</div>
+                <div className="text-2xl font-bold text-primary">{termComp.transmuted > 0 ? termComp.transmuted : "—"}</div>
+              </div>
+              <div className="rounded border p-3 text-center">
+                <div className="text-xs text-muted-foreground">Remarks</div>
+                <div className={`text-lg font-semibold ${termComp.remarks === "Passed" ? "text-emerald-700" : "text-destructive"}`}>
+                  {termComp.transmuted > 0 ? termComp.remarks : "—"}
+                </div>
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
+    </div>
+  );
 }
