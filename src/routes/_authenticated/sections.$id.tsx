@@ -83,12 +83,13 @@ function SectionDetail() {
       </div>
 
       <Tabs defaultValue="students">
-        <TabsList className="grid grid-cols-3 md:grid-cols-6 w-full print:hidden">
+        <TabsList className="grid grid-cols-4 md:grid-cols-7 w-full print:hidden">
           <TabsTrigger value="students">Students</TabsTrigger>
           <TabsTrigger value="input">Input Data</TabsTrigger>
           <TabsTrigger value="t1">Term 1</TabsTrigger>
           <TabsTrigger value="t2">Term 2</TabsTrigger>
           <TabsTrigger value="t3">Term 3</TabsTrigger>
+          <TabsTrigger value="checker">Score Checker</TabsTrigger>
           <TabsTrigger value="summary">Summary</TabsTrigger>
         </TabsList>
         <TabsContent value="students"><StudentsTab sectionId={id} /></TabsContent>
@@ -96,6 +97,7 @@ function SectionDetail() {
         <TabsContent value="t1"><TermGrid section={section} term={1} subjectType={section.subject_type as SubjectType} /></TabsContent>
         <TabsContent value="t2"><TermGrid section={section} term={2} subjectType={section.subject_type as SubjectType} /></TabsContent>
         <TabsContent value="t3"><TermGrid section={section} term={3} subjectType={section.subject_type as SubjectType} /></TabsContent>
+        <TabsContent value="checker"><ScoreCheckerTab sectionId={id} subjectType={section.subject_type as SubjectType} /></TabsContent>
         <TabsContent value="summary"><SummaryTab sectionId={id} subjectType={section.subject_type as SubjectType} /></TabsContent>
       </Tabs>
     </div>
