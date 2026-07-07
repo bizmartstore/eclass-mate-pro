@@ -32,16 +32,36 @@ function AuthPage() {
   const [confirmPin, setConfirmPin] = useState("");
   const [regStep, setRegStep] = useState<"pin" | "confirm">("pin");
 
+  const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
+  const getPinAuthPassword = async (email: string, pin: string) => {
+    const input = `eclass-mate-pin-auth-v1:${normalizeEmail(email)}:${pin}`;
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+    const hash = Array.from(new Uint8Array(digest))
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+
+    return `Ecm-${hash.slice(0, 18)}-${hash.slice(18, 36).toUpperCase()}!${hash.slice(36, 54)}#Pin`;
+  };
+
   const handleLogin = async () => {
     if (!loginEmail || loginPin.length !== 6) {
       toast.error("Enter your email and 6-digit PIN");
       return;
     }
     setBusy(true);
-    const { error } = await supabase.auth.signInWithPassword({
-      email: loginEmail.trim(),
-      password: loginPin,
-    });
+    const email = normalizeEmail(loginEmail);
+    const password = await getPinAuthPassword(email, loginPin);
+    let { error } = await supabase.auth.signInWithPassword({ email, password });
+
+    if (error) {
+      const legacyLogin = await supabase.auth.signInWithPassword({ email, password: loginPin });
+      error = legacyLogin.error;
+      if (!legacyLogin.error) {
+        await supabase.auth.updateUser({ password });
+      }
+    }
+
     setBusy(false);
     if (error) {
       toast.error("Invalid email or PIN");
@@ -68,9 +88,11 @@ function AuthPage() {
       return;
     }
     setBusy(true);
+    const email = normalizeEmail(regEmail);
+    const password = await getPinAuthPassword(email, regPin);
     const { error } = await supabase.auth.signUp({
-      email: regEmail.trim(),
-      password: regPin,
+      email,
+      password,
       options: {
         emailRedirectTo: window.location.origin,
         data: { full_name: fullName, school_name: school },
