@@ -185,7 +185,7 @@ export interface TermComputation {
 }
 
 export function computeTerm(
-  studentScores: { [aid: string]: number | null },
+  studentScores: { [aid: string]: PartScore | number | null | undefined },
   assessmentsByCat: { WW: Assessment[]; PT: Assessment[]; ST: Assessment[] },
   weights: Weights,
   table: TransmutationRow[],
