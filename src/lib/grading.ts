@@ -66,25 +66,44 @@ export interface Assessment {
   id: string;
   name: string;
   highest_score: number;
+  additional_max_score?: number | null;
   category: Category;
   position: number;
   notes?: string | null;
 }
 
+export interface PartScore {
+  p1: number | null;
+  p2: number | null;
+}
+
 export interface ScoreMap {
-  // student_id -> assessment_id -> score
-  [studentId: string]: { [assessmentId: string]: number | null };
+  // student_id -> assessment_id -> { p1, p2 }
+  [studentId: string]: { [assessmentId: string]: PartScore };
 }
 
 export interface CategoryResult {
   total: number;
   hps: number;
-  ps: number; // percentage score
-  ws: number; // weighted score
+  ps: number;
+  ws: number;
+}
+
+export function assessmentMax(a: Assessment): number {
+  return Number(a.highest_score || 0) + Number(a.additional_max_score || 0);
+}
+
+export function partScoreSum(
+  rec: PartScore | number | null | undefined,
+): number | null {
+  if (rec === null || rec === undefined) return null;
+  if (typeof rec === "number") return Number.isNaN(rec) ? null : rec;
+  if (rec.p1 === null && rec.p2 === null) return null;
+  return (rec.p1 ?? 0) + (rec.p2 ?? 0);
 }
 
 export function computeCategory(
-  scores: { [aid: string]: number | null },
+  scores: { [aid: string]: PartScore | number | null | undefined },
   assessments: Assessment[],
   weight: number,
 ): CategoryResult {
@@ -92,10 +111,10 @@ export function computeCategory(
   let hps = 0;
   let any = false;
   for (const a of assessments) {
-    const s = scores[a.id];
-    if (s !== undefined && s !== null && !Number.isNaN(s)) {
-      total += Number(s);
-      hps += Number(a.highest_score);
+    const s = partScoreSum(scores[a.id]);
+    if (s !== null && !Number.isNaN(s)) {
+      total += s;
+      hps += assessmentMax(a);
       any = true;
     }
   }
