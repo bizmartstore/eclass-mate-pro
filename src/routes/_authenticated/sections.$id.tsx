@@ -707,10 +707,10 @@ function TermGrid({
       <EditAssessmentDialog
         assessment={editingAssessment}
         onClose={() => setEditingId(null)}
-        onSave={(name, notes) => {
+        onSave={(name, notes, highest_score, additional_max_score) => {
           if (!editingId) return;
           editAssessment.mutate(
-            { id: editingId, name, notes },
+            { id: editingId, name, notes, highest_score, additional_max_score },
             { onSuccess: () => setEditingId(null) },
           );
         }}
