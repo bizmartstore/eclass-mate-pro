@@ -592,8 +592,28 @@ function TermGrid({
   });
 
   const editAssessment = useMutation({
-    mutationFn: async ({ id, name, notes }: { id: string; name: string; notes: string }) => {
-      const { error } = await supabase.from("assessments").update({ name, notes: notes || null }).eq("id", id);
+    mutationFn: async ({
+      id,
+      name,
+      notes,
+      highest_score,
+      additional_max_score,
+    }: {
+      id: string;
+      name: string;
+      notes: string;
+      highest_score: number;
+      additional_max_score: number | null;
+    }) => {
+      const { error } = await supabase
+        .from("assessments")
+        .update({
+          name,
+          notes: notes || null,
+          highest_score,
+          additional_max_score,
+        })
+        .eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["assessments", sectionId, term] }),
