@@ -615,7 +615,7 @@ function TermGrid({
   const editingAssessment = (assessments as Assessment[]).find((a) => a.id === editingId) ?? null;
 
   const saveScore = useCallback(
-    async (studentId: string, assessmentId: string, score: number | null) => {
+    async (studentId: string, assessmentId: string, score: number | null, part: 1 | 2) => {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) return;
       const { error } = await supabase
@@ -625,9 +625,10 @@ function TermGrid({
             teacher_id: u.user.id,
             student_id: studentId,
             assessment_id: assessmentId,
+            part,
             score,
           },
-          { onConflict: "student_id,assessment_id" },
+          { onConflict: "student_id,assessment_id,part" },
         );
       if (error) toast.error(error.message);
       else {
