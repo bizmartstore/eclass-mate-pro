@@ -545,10 +545,12 @@ function TermGrid({
   });
 
   const scoreMap = useMemo(() => {
-    const m: Record<string, Record<string, number | null>> = {};
+    const m: Record<string, Record<string, { p1: number | null; p2: number | null }>> = {};
     for (const r of scoresRaw as any[]) {
       if (!m[r.student_id]) m[r.student_id] = {};
-      m[r.student_id][r.assessment_id] = r.score;
+      if (!m[r.student_id][r.assessment_id]) m[r.student_id][r.assessment_id] = { p1: null, p2: null };
+      if (r.part === 2) m[r.student_id][r.assessment_id].p2 = r.score;
+      else m[r.student_id][r.assessment_id].p1 = r.score;
     }
     return m;
   }, [scoresRaw]);
@@ -590,8 +592,28 @@ function TermGrid({
   });
 
   const editAssessment = useMutation({
-    mutationFn: async ({ id, name, notes }: { id: string; name: string; notes: string }) => {
-      const { error } = await supabase.from("assessments").update({ name, notes: notes || null }).eq("id", id);
+    mutationFn: async ({
+      id,
+      name,
+      notes,
+      highest_score,
+      additional_max_score,
+    }: {
+      id: string;
+      name: string;
+      notes: string;
+      highest_score: number;
+      additional_max_score: number | null;
+    }) => {
+      const { error } = await supabase
+        .from("assessments")
+        .update({
+          name,
+          notes: notes || null,
+          highest_score,
+          additional_max_score,
+        })
+        .eq("id", id);
       if (error) throw error;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["assessments", sectionId, term] }),
@@ -613,7 +635,7 @@ function TermGrid({
   const editingAssessment = (assessments as Assessment[]).find((a) => a.id === editingId) ?? null;
 
   const saveScore = useCallback(
-    async (studentId: string, assessmentId: string, score: number | null) => {
+    async (studentId: string, assessmentId: string, score: number | null, part: 1 | 2) => {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) return;
       const { error } = await supabase
@@ -623,9 +645,10 @@ function TermGrid({
             teacher_id: u.user.id,
             student_id: studentId,
             assessment_id: assessmentId,
+            part,
             score,
           },
-          { onConflict: "student_id,assessment_id" },
+          { onConflict: "student_id,assessment_id,part" },
         );
       if (error) toast.error(error.message);
       else {
@@ -684,10 +707,10 @@ function TermGrid({
       <EditAssessmentDialog
         assessment={editingAssessment}
         onClose={() => setEditingId(null)}
-        onSave={(name, notes) => {
+        onSave={(name, notes, highest_score, additional_max_score) => {
           if (!editingId) return;
           editAssessment.mutate(
-            { id: editingId, name, notes },
+            { id: editingId, name, notes, highest_score, additional_max_score },
             { onSuccess: () => setEditingId(null) },
           );
         }}
@@ -751,24 +774,66 @@ function EditAssessmentDialog({
 }: {
   assessment: Assessment | null;
   onClose: () => void;
-  onSave: (name: string, notes: string) => void;
+  onSave: (
+    name: string,
+    notes: string,
+    highest_score: number,
+    additional_max_score: number | null,
+  ) => void;
 }) {
   const [name, setName] = useState("");
   const [notes, setNotes] = useState("");
+  const [hps, setHps] = useState("100");
+  const [extra, setExtra] = useState("");
   const open = !!assessment;
 
   useEffect(() => {
     if (assessment) {
       setName(assessment.name);
       setNotes(assessment.notes ?? "");
+      setHps(String(assessment.highest_score ?? ""));
+      setExtra(
+        assessment.additional_max_score
+          ? String(assessment.additional_max_score)
+          : "",
+      );
     }
   }, [assessment]);
+
+  const h = Number(hps);
+  const extraNum = extra.trim() === "" ? null : Number(extra);
+  const totalMax = (h || 0) + (extraNum ?? 0);
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent>
         <DialogHeader><DialogTitle>Edit column</DialogTitle></DialogHeader>
         <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Max Score (Part 1)">
+            <Input
+              type="number"
+              min={1}
+              value={hps}
+              onChange={(e) => setHps(e.target.value)}
+            />
+          </Field>
+          <Field label="Additional Max (Part 2, optional)">
+            <Input
+              type="number"
+              min={0}
+              value={extra}
+              onChange={(e) => setExtra(e.target.value)}
+              placeholder="e.g. 20"
+            />
+          </Field>
+        </div>
+        <div className="text-xs text-muted-foreground -mt-1">
+          Total max: <span className="font-semibold">{totalMax || 0}</span>.
+          {extraNum && extraNum > 0
+            ? " Part 2 scores are entered separately (amber row) so you can tell them from Part 1 (blue row)."
+            : " Leave Part 2 blank to keep a single score box."}
+        </div>
         <Field label="Note (shown on hover, not printed)">
           <textarea
             className="w-full min-h-[100px] rounded-md border border-input bg-background px-3 py-2 text-sm"
@@ -778,7 +843,22 @@ function EditAssessmentDialog({
         </Field>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => { if (!name.trim()) { toast.error("Name required"); return; } onSave(name.trim(), notes); }}>
+          <Button
+            onClick={() => {
+              if (!name.trim()) { toast.error("Name required"); return; }
+              if (!h || h <= 0) { toast.error("Max score must be > 0"); return; }
+              if (extraNum !== null && (Number.isNaN(extraNum) || extraNum < 0)) {
+                toast.error("Additional max must be ≥ 0");
+                return;
+              }
+              onSave(
+                name.trim(),
+                notes,
+                h,
+                extraNum && extraNum > 0 ? extraNum : null,
+              );
+            }}
+          >
             Save
           </Button>
         </DialogFooter>

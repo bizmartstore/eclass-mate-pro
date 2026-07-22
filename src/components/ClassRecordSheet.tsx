@@ -2,12 +2,14 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   assessmentColumnLabel,
+  assessmentMax,
   computeTerm,
   shortLetterGrade,
   SUBJECT_TYPES,
   TERM_LABELS,
   type Assessment,
   type Category,
+  type PartScore,
   type SubjectType,
   type TransmutationRow,
   type Weights,
@@ -26,18 +28,20 @@ function formatStudentName(stu: {
   return `${stu.last_name}, ${stu.first_name}${middle}`.toUpperCase();
 }
 
-function ScoreCell({
+function SingleInput({
   initial,
   max,
   onSave,
   onFocus,
   onBlur,
+  bg,
 }: {
   initial: number | null;
   max: number;
   onSave: (v: number | null) => void;
   onFocus?: () => void;
   onBlur?: () => void;
+  bg?: string;
 }) {
   const [val, setVal] = useState(initial?.toString() ?? "");
   const ref = useRef(initial);
@@ -49,6 +53,7 @@ function ScoreCell({
   return (
     <input
       type="number"
+      inputMode="decimal"
       value={val}
       min={0}
       max={max}
@@ -75,11 +80,57 @@ function ScoreCell({
         }
         onSave(num);
       }}
-      className="w-full min-w-[36px] px-0.5 py-0.5 text-center bg-transparent focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary text-[10px] font-mono print:bg-transparent print:ring-0"
+      className={`w-full min-w-[36px] px-0.5 py-0.5 text-center bg-transparent focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary text-[10px] font-mono print:bg-transparent print:ring-0 ${bg ?? ""}`}
     />
   );
 }
 
+function ScoreCell({
+  assessment,
+  value,
+  onSave,
+  onFocus,
+  onBlur,
+}: {
+  assessment: Assessment;
+  value: PartScore;
+  onSave: (score: number | null, part: 1 | 2) => void;
+  onFocus?: () => void;
+  onBlur?: () => void;
+}) {
+  const hasP2 = !!assessment.additional_max_score && assessment.additional_max_score > 0;
+  if (!hasP2) {
+    return (
+      <SingleInput
+        initial={value.p1}
+        max={assessment.highest_score}
+        onSave={(v) => onSave(v, 1)}
+        onFocus={onFocus}
+        onBlur={onBlur}
+      />
+    );
+  }
+  return (
+    <div className="flex flex-col divide-y divide-black/40">
+      <SingleInput
+        initial={value.p1}
+        max={assessment.highest_score}
+        onSave={(v) => onSave(v, 1)}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        bg="bg-blue-50/60 print:bg-transparent"
+      />
+      <SingleInput
+        initial={value.p2}
+        max={assessment.additional_max_score ?? 0}
+        onSave={(v) => onSave(v, 2)}
+        onFocus={onFocus}
+        onBlur={onBlur}
+        bg="bg-amber-50/60 print:bg-transparent"
+      />
+    </div>
+  );
+}
 
 export interface ClassRecordSheetProps {
   section: Record<string, unknown>;
@@ -94,10 +145,15 @@ export interface ClassRecordSheetProps {
   }>;
   onEditAssessment?: (aid: string) => void;
   byCat: { WW: Assessment[]; PT: Assessment[]; ST: Assessment[] };
-  scoreMap: Record<string, Record<string, number | null>>;
+  scoreMap: Record<string, Record<string, PartScore>>;
   weights: Weights;
   trans: TransmutationRow[];
-  onSaveScore: (studentId: string, assessmentId: string, score: number | null) => void;
+  onSaveScore: (
+    studentId: string,
+    assessmentId: string,
+    score: number | null,
+    part: 1 | 2,
+  ) => void;
   onDeleteAssessment?: (aid: string) => void;
 }
 
@@ -158,19 +214,22 @@ export function ClassRecordSheet({
           const result = r[catKey];
           return (
             <Fragment key={cat}>
-              {byCat[cat].map((a) => (
-                <td key={a.id} className={numCell}>
-                  <ScoreCell
-                    initial={sScores[a.id] ?? null}
-                    max={a.highest_score}
-                    onSave={(v) => onSaveScore(stu.id, a.id, v)}
-                    onFocus={() => setFocusedId(stu.id)}
-                    onBlur={() =>
-                      setFocusedId((cur) => (cur === stu.id ? null : cur))
-                    }
-                  />
-                </td>
-              ))}
+              {byCat[cat].map((a) => {
+                const rec: PartScore = sScores[a.id] ?? { p1: null, p2: null };
+                return (
+                  <td key={a.id} className={numCell + " p-0"}>
+                    <ScoreCell
+                      assessment={a}
+                      value={rec}
+                      onSave={(v, part) => onSaveScore(stu.id, a.id, v, part)}
+                      onFocus={() => setFocusedId(stu.id)}
+                      onBlur={() =>
+                        setFocusedId((cur) => (cur === stu.id ? null : cur))
+                      }
+                    />
+                  </td>
+                );
+              })}
               <td className={`${numCell} font-semibold`}>
                 {result.total > 0 ? result.total : ""}
               </td>
@@ -195,7 +254,6 @@ export function ClassRecordSheet({
       </tr>
     );
   };
-
 
   return (
     <div
@@ -329,13 +387,19 @@ export function ClassRecordSheet({
                       title={a.notes ? `${a.name}\n\n${a.notes}` : a.name}
                     >
                       <div>{assessmentColumnLabel(cat, i, byCat[cat].length)}</div>
+                      {!!a.additional_max_score && a.additional_max_score > 0 && (
+                        <div className="text-[8px] font-normal leading-tight">
+                          <span className="text-blue-700">P1</span>/
+                          <span className="text-amber-700">P2</span>
+                        </div>
+                      )}
                       <div className="flex justify-center gap-1 print:hidden">
                         {onEditAssessment && (
                           <button
                             type="button"
                             onClick={() => onEditAssessment(a.id)}
                             className="text-primary text-[9px] hover:underline"
-                            title="Edit name / notes"
+                            title="Edit name / notes / max score"
                           >
                             ✎
                           </button>
@@ -366,16 +430,26 @@ export function ClassRecordSheet({
               </td>
               {activeCats.map((cat) => {
                 const totalHPS = byCat[cat].reduce(
-                  (s, a) => s + Number(a.highest_score || 0),
+                  (s, a) => s + assessmentMax(a),
                   0,
                 );
                 return (
                   <Fragment key={cat}>
-                    {byCat[cat].map((a) => (
-                      <td key={a.id} className={`${numCell} bg-[#f5f5f5]`}>
-                        {a.highest_score}
-                      </td>
-                    ))}
+                    {byCat[cat].map((a) => {
+                      const extra = Number(a.additional_max_score || 0);
+                      return (
+                        <td key={a.id} className={`${numCell} bg-[#f5f5f5]`}>
+                          {extra > 0 ? (
+                            <span>
+                              {a.highest_score}
+                              <span className="text-amber-700">+{extra}</span>
+                            </span>
+                          ) : (
+                            a.highest_score
+                          )}
+                        </td>
+                      );
+                    })}
                     <td className={`${numCell} bg-[#f5f5f5]`}>{totalHPS || ""}</td>
                     <td className={`${numCell} bg-[#f5f5f5]`}>
                       {totalHPS > 0 ? "100.00" : ""}

@@ -13,6 +13,7 @@ import { Route as AuthRouteImport } from './routes/auth'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
+import { Route as AuthenticatedQuickEntryRouteImport } from './routes/_authenticated/quick-entry'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedSectionsIndexRouteImport } from './routes/_authenticated/sections.index'
 import { Route as AuthenticatedSectionsIdRouteImport } from './routes/_authenticated/sections.$id'
@@ -36,6 +37,11 @@ const AuthenticatedSettingsRoute = AuthenticatedSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedQuickEntryRoute = AuthenticatedQuickEntryRouteImport.update({
+  id: '/quick-entry',
+  path: '/quick-entry',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -57,6 +63,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
+  '/quick-entry': typeof AuthenticatedQuickEntryRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/sections/$id': typeof AuthenticatedSectionsIdRoute
   '/sections/': typeof AuthenticatedSectionsIndexRoute
@@ -65,6 +72,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
+  '/quick-entry': typeof AuthenticatedQuickEntryRoute
   '/settings': typeof AuthenticatedSettingsRoute
   '/sections/$id': typeof AuthenticatedSectionsIdRoute
   '/sections': typeof AuthenticatedSectionsIndexRoute
@@ -75,6 +83,7 @@ export interface FileRoutesById {
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
+  '/_authenticated/quick-entry': typeof AuthenticatedQuickEntryRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
   '/_authenticated/sections/$id': typeof AuthenticatedSectionsIdRoute
   '/_authenticated/sections/': typeof AuthenticatedSectionsIndexRoute
@@ -85,17 +94,26 @@ export interface FileRouteTypes {
     | '/'
     | '/auth'
     | '/dashboard'
+    | '/quick-entry'
     | '/settings'
     | '/sections/$id'
     | '/sections/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/dashboard' | '/settings' | '/sections/$id' | '/sections'
+  to:
+    | '/'
+    | '/auth'
+    | '/dashboard'
+    | '/quick-entry'
+    | '/settings'
+    | '/sections/$id'
+    | '/sections'
   id:
     | '__root__'
     | '/'
     | '/_authenticated'
     | '/auth'
     | '/_authenticated/dashboard'
+    | '/_authenticated/quick-entry'
     | '/_authenticated/settings'
     | '/_authenticated/sections/$id'
     | '/_authenticated/sections/'
@@ -137,6 +155,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/quick-entry': {
+      id: '/_authenticated/quick-entry'
+      path: '/quick-entry'
+      fullPath: '/quick-entry'
+      preLoaderRoute: typeof AuthenticatedQuickEntryRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/dashboard': {
       id: '/_authenticated/dashboard'
       path: '/dashboard'
@@ -163,6 +188,7 @@ declare module '@tanstack/react-router' {
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
+  AuthenticatedQuickEntryRoute: typeof AuthenticatedQuickEntryRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
   AuthenticatedSectionsIdRoute: typeof AuthenticatedSectionsIdRoute
   AuthenticatedSectionsIndexRoute: typeof AuthenticatedSectionsIndexRoute
@@ -170,6 +196,7 @@ interface AuthenticatedRouteRouteChildren {
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
+  AuthenticatedQuickEntryRoute: AuthenticatedQuickEntryRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
   AuthenticatedSectionsIdRoute: AuthenticatedSectionsIdRoute,
   AuthenticatedSectionsIndexRoute: AuthenticatedSectionsIndexRoute,
@@ -186,13 +213,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}
