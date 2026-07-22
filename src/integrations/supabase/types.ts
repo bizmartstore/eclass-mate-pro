@@ -16,6 +16,7 @@ export type Database = {
     Tables: {
       assessments: {
         Row: {
+          additional_max_score: number | null
           category: string
           created_at: string
           highest_score: number
@@ -29,6 +30,7 @@ export type Database = {
           updated_at: string
         }
         Insert: {
+          additional_max_score?: number | null
           category: string
           created_at?: string
           highest_score?: number
@@ -42,6 +44,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
+          additional_max_score?: number | null
           category?: string
           created_at?: string
           highest_score?: number
@@ -159,6 +162,7 @@ export type Database = {
           assessment_id: string
           created_at: string
           id: string
+          part: number
           score: number | null
           student_id: string
           teacher_id: string
@@ -168,6 +172,7 @@ export type Database = {
           assessment_id: string
           created_at?: string
           id?: string
+          part?: number
           score?: number | null
           student_id: string
           teacher_id: string
@@ -177,6 +182,7 @@ export type Database = {
           assessment_id?: string
           created_at?: string
           id?: string
+          part?: number
           score?: number | null
           student_id?: string
           teacher_id?: string
