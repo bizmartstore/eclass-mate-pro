@@ -42,7 +42,7 @@ function QuickEntry() {
   const [sectionId, setSectionId] = useState<string>("");
   const [term, setTerm] = useState<string>("1");
   const [assessmentId, setAssessmentId] = useState<string>("");
-  const [part, setPart] = useState<"1" | "2">("1");
+  const [part, setPart] = useState<number>(1);
 
   const { data: sections = [] } = useQuery({
     queryKey: ["sections"],
