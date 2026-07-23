@@ -706,19 +706,28 @@ function TermGrid({
           onSaveScore={saveScore}
           onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
           onEditAssessment={(aid) => setEditingId(aid)}
+          onOpenDetails={(aid) => setDetailsId(aid)}
         />
       </Card>
 
       <EditAssessmentDialog
         assessment={editingAssessment}
         onClose={() => setEditingId(null)}
-        onSave={(name, notes, highest_score, additional_max_score) => {
+        onSave={(name, notes, highest_score, extra_max_scores) => {
           if (!editingId) return;
           editAssessment.mutate(
-            { id: editingId, name, notes, highest_score, additional_max_score },
+            { id: editingId, name, notes, highest_score, extra_max_scores },
             { onSuccess: () => setEditingId(null) },
           );
         }}
+      />
+
+      <DetailsDialog
+        assessment={detailsAssessment}
+        students={students as any[]}
+        scoreMap={scoreMap}
+        onClose={() => setDetailsId(null)}
+        onSaveScore={saveScore}
       />
     </div>
   );
