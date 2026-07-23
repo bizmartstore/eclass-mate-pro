@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Trash2, AlertTriangle, Download, Upload, Database } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { pinToAuthPassword } from "@/lib/auth-pin";
+import { verifyCurrentUserPin } from "@/lib/auth-pin";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -174,26 +174,16 @@ function SettingsPage() {
       return;
     }
     setBusy(true);
-    const { data: u } = await supabase.auth.getUser();
-    if (!u.user?.email) {
+    const result = await verifyCurrentUserPin(pin);
+    if (!result.ok) {
       setBusy(false);
+      toast.error(result.message);
+      setPin("");
       return;
     }
-    // Verify PIN by re-authenticating (with legacy raw-PIN fallback)
-    const email = u.user.email;
-    const password = await pinToAuthPassword(email, pin);
-    let { error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) {
-      const legacy = await supabase.auth.signInWithPassword({ email, password: pin });
-      error = legacy.error;
-      if (!legacy.error) {
-        await supabase.auth.updateUser({ password });
-      }
-    }
-    if (error) {
+    const { data: u } = await supabase.auth.getUser();
+    if (!u.user) {
       setBusy(false);
-      toast.error("Incorrect PIN");
-      setPin("");
       return;
     }
     // Delete profile -> cascade. Auth user is not deleted from client side; data is gone.

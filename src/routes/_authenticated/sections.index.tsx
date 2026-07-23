@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SUBJECT_TYPES } from "@/lib/grading";
+import { verifyCurrentUserPin } from "@/lib/auth-pin";
 import { PinKeypad } from "@/components/PinKeypad";
 
 export const Route = createFileRoute("/_authenticated/sections/")({
@@ -122,8 +123,37 @@ function SectionsPage() {
 
   const del = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from("sections").delete().eq("id", id);
-      if (error) throw error;
+      // Delete dependents explicitly first — CASCADE + RLS can 400 on imported trees.
+      const [{ data: assessments, error: aErr }, { data: students, error: sErr }] = await Promise.all([
+        supabase.from("assessments").select("id").eq("section_id", id),
+        supabase.from("students").select("id").eq("section_id", id),
+      ]);
+      if (aErr) throw aErr;
+      if (sErr) throw sErr;
+
+      const assessmentIds = (assessments ?? []).map((a) => a.id);
+      const studentIds = (students ?? []).map((s) => s.id);
+
+      if (assessmentIds.length) {
+        const { error } = await supabase.from("student_scores").delete().in("assessment_id", assessmentIds);
+        if (error) throw error;
+      }
+      if (studentIds.length) {
+        const { error } = await supabase.from("student_scores").delete().in("student_id", studentIds);
+        if (error) throw error;
+      }
+      {
+        const { error } = await supabase.from("assessments").delete().eq("section_id", id);
+        if (error) throw error;
+      }
+      {
+        const { error } = await supabase.from("students").delete().eq("section_id", id);
+        if (error) throw error;
+      }
+      {
+        const { error } = await supabase.from("sections").delete().eq("id", id);
+        if (error) throw error;
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["sections"] });
@@ -141,15 +171,10 @@ function SectionsPage() {
       return;
     }
     setVerifying(true);
-    const { data: u } = await supabase.auth.getUser();
-    if (!u.user?.email) { setVerifying(false); return; }
-    const { error } = await supabase.auth.signInWithPassword({
-      email: u.user.email,
-      password: pin,
-    });
+    const result = await verifyCurrentUserPin(pin);
     setVerifying(false);
-    if (error) {
-      toast.error("Incorrect PIN");
+    if (!result.ok) {
+      toast.error(result.message);
       setPin("");
       return;
     }
