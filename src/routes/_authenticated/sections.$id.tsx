@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { toast } from "sonner";
 import {
   Plus,
@@ -545,12 +545,11 @@ function TermGrid({
   });
 
   const scoreMap = useMemo(() => {
-    const m: Record<string, Record<string, { p1: number | null; p2: number | null }>> = {};
+    const m: Record<string, Record<string, Record<number, number | null>>> = {};
     for (const r of scoresRaw as any[]) {
       if (!m[r.student_id]) m[r.student_id] = {};
-      if (!m[r.student_id][r.assessment_id]) m[r.student_id][r.assessment_id] = { p1: null, p2: null };
-      if (r.part === 2) m[r.student_id][r.assessment_id].p2 = r.score;
-      else m[r.student_id][r.assessment_id].p1 = r.score;
+      if (!m[r.student_id][r.assessment_id]) m[r.student_id][r.assessment_id] = {};
+      m[r.student_id][r.assessment_id][Number(r.part) || 1] = r.score;
     }
     return m;
   }, [scoresRaw]);
@@ -597,20 +596,24 @@ function TermGrid({
       name,
       notes,
       highest_score,
-      additional_max_score,
+      extra_max_scores,
     }: {
       id: string;
       name: string;
       notes: string;
       highest_score: number;
-      additional_max_score: number | null;
+      extra_max_scores: number[];
     }) => {
+      const additional_max_score = extra_max_scores.length
+        ? extra_max_scores.reduce((s, n) => s + n, 0)
+        : null;
       const { error } = await supabase
         .from("assessments")
         .update({
           name,
           notes: notes || null,
           highest_score,
+          extra_max_scores,
           additional_max_score,
         })
         .eq("id", id);
@@ -632,10 +635,12 @@ function TermGrid({
   });
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const editingAssessment = (assessments as Assessment[]).find((a) => a.id === editingId) ?? null;
+  const detailsAssessment = (assessments as Assessment[]).find((a) => a.id === detailsId) ?? null;
 
   const saveScore = useCallback(
-    async (studentId: string, assessmentId: string, score: number | null, part: 1 | 2) => {
+    async (studentId: string, assessmentId: string, score: number | null, part: number) => {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) return;
       const { error } = await supabase
@@ -701,19 +706,28 @@ function TermGrid({
           onSaveScore={saveScore}
           onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
           onEditAssessment={(aid) => setEditingId(aid)}
+          onOpenDetails={(aid) => setDetailsId(aid)}
         />
       </Card>
 
       <EditAssessmentDialog
         assessment={editingAssessment}
         onClose={() => setEditingId(null)}
-        onSave={(name, notes, highest_score, additional_max_score) => {
+        onSave={(name, notes, highest_score, extra_max_scores) => {
           if (!editingId) return;
           editAssessment.mutate(
-            { id: editingId, name, notes, highest_score, additional_max_score },
+            { id: editingId, name, notes, highest_score, extra_max_scores },
             { onSuccess: () => setEditingId(null) },
           );
         }}
+      />
+
+      <DetailsDialog
+        assessment={detailsAssessment}
+        students={students as any[]}
+        scoreMap={scoreMap}
+        onClose={() => setDetailsId(null)}
+        onSaveScore={saveScore}
       />
     </div>
   );
@@ -778,13 +792,13 @@ function EditAssessmentDialog({
     name: string,
     notes: string,
     highest_score: number,
-    additional_max_score: number | null,
+    extra_max_scores: number[],
   ) => void;
 }) {
   const [name, setName] = useState("");
   const [notes, setNotes] = useState("");
   const [hps, setHps] = useState("100");
-  const [extra, setExtra] = useState("");
+  const [extras, setExtras] = useState<string[]>([]);
   const open = !!assessment;
 
   useEffect(() => {
@@ -792,48 +806,79 @@ function EditAssessmentDialog({
       setName(assessment.name);
       setNotes(assessment.notes ?? "");
       setHps(String(assessment.highest_score ?? ""));
-      setExtra(
-        assessment.additional_max_score
-          ? String(assessment.additional_max_score)
-          : "",
-      );
+      const existing =
+        assessment.extra_max_scores && assessment.extra_max_scores.length
+          ? assessment.extra_max_scores.map((n) => String(n))
+          : assessment.additional_max_score
+            ? [String(assessment.additional_max_score)]
+            : [];
+      setExtras(existing);
     }
   }, [assessment]);
 
   const h = Number(hps);
-  const extraNum = extra.trim() === "" ? null : Number(extra);
-  const totalMax = (h || 0) + (extraNum ?? 0);
+  const extraNums = extras.map((v) => Number(v) || 0);
+  const totalMax = (h || 0) + extraNums.reduce((s, n) => s + n, 0);
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent>
         <DialogHeader><DialogTitle>Edit column</DialogTitle></DialogHeader>
         <Field label="Name"><Input value={name} onChange={(e) => setName(e.target.value)} /></Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Max Score (Part 1)">
-            <Input
-              type="number"
-              min={1}
-              value={hps}
-              onChange={(e) => setHps(e.target.value)}
-            />
-          </Field>
-          <Field label="Additional Max (Part 2, optional)">
-            <Input
-              type="number"
-              min={0}
-              value={extra}
-              onChange={(e) => setExtra(e.target.value)}
-              placeholder="e.g. 20"
-            />
-          </Field>
+        <Field label="Base Max Score (Part 1)">
+          <Input type="number" min={1} value={hps} onChange={(e) => setHps(e.target.value)} />
+        </Field>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <Label className="text-xs">Additional Score Parts</Label>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setExtras([...extras, "10"])}
+            >
+              <Plus className="h-3 w-3 mr-1" /> Add another part
+            </Button>
+          </div>
+          {!extras.length && (
+            <div className="text-xs text-muted-foreground italic">
+              No extra parts. Add one to raise the total max score.
+            </div>
+          )}
+          {extras.map((v, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground w-16">Part {i + 2}</span>
+              <Input
+                type="number"
+                min={1}
+                value={v}
+                onChange={(e) => {
+                  const copy = [...extras];
+                  copy[i] = e.target.value;
+                  setExtras(copy);
+                }}
+                placeholder="max"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setExtras(extras.filter((_, j) => j !== i))}
+              >
+                <Trash2 className="h-3 w-3" />
+              </Button>
+            </div>
+          ))}
         </div>
+
         <div className="text-xs text-muted-foreground -mt-1">
           Total max: <span className="font-semibold">{totalMax || 0}</span>.
-          {extraNum && extraNum > 0
-            ? " Part 2 scores are entered separately (amber row) so you can tell them from Part 1 (blue row)."
-            : " Leave Part 2 blank to keep a single score box."}
+          {extras.length > 0
+            ? " The class record shows a single combined score. Use the details button on the column header to enter each part separately."
+            : " Only one score box will appear per student."}
         </div>
+
         <Field label="Note (shown on hover, not printed)">
           <textarea
             className="w-full min-h-[100px] rounded-md border border-input bg-background px-3 py-2 text-sm"
@@ -846,17 +891,11 @@ function EditAssessmentDialog({
           <Button
             onClick={() => {
               if (!name.trim()) { toast.error("Name required"); return; }
-              if (!h || h <= 0) { toast.error("Max score must be > 0"); return; }
-              if (extraNum !== null && (Number.isNaN(extraNum) || extraNum < 0)) {
-                toast.error("Additional max must be ≥ 0");
-                return;
+              if (!h || h <= 0) { toast.error("Base max must be > 0"); return; }
+              for (const n of extraNums) {
+                if (!n || n <= 0) { toast.error("All extra parts must be > 0"); return; }
               }
-              onSave(
-                name.trim(),
-                notes,
-                h,
-                extraNum && extraNum > 0 ? extraNum : null,
-              );
+              onSave(name.trim(), notes, h, extraNums);
             }}
           >
             Save
@@ -866,6 +905,153 @@ function EditAssessmentDialog({
     </Dialog>
   );
 }
+
+function DetailsDialog({
+  assessment,
+  students,
+  scoreMap,
+  onClose,
+  onSaveScore,
+}: {
+  assessment: Assessment | null;
+  students: Array<{ id: string; last_name: string; first_name: string; sex?: string | null }>;
+  scoreMap: Record<string, Record<string, Record<number, number | null>>>;
+  onClose: () => void;
+  onSaveScore: (studentId: string, assessmentId: string, score: number | null, part: number) => void;
+}) {
+  const open = !!assessment;
+  if (!assessment) return null;
+  const extras = assessment.extra_max_scores?.length
+    ? assessment.extra_max_scores
+    : assessment.additional_max_score
+      ? [assessment.additional_max_score]
+      : [];
+  const partMaxes = [assessment.highest_score, ...extras.map((n) => Number(n))];
+  const totalMax = partMaxes.reduce((s, n) => s + n, 0);
+
+  const sorted = [...students].sort((a, b) => {
+    const sa = (a.sex ?? "M").toUpperCase() === "F" ? 1 : 0;
+    const sb = (b.sex ?? "M").toUpperCase() === "F" ? 1 : 0;
+    if (sa !== sb) return sa - sb;
+    return a.last_name.localeCompare(b.last_name);
+  });
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>
+            {assessment.name} — per-part details
+          </DialogTitle>
+        </DialogHeader>
+        <div className="text-xs text-muted-foreground">
+          Base max {assessment.highest_score}
+          {extras.length > 0 && ` + ${extras.map((n, i) => `Part ${i + 2}: ${n}`).join(", ")}`}
+          {" "}· Total {totalMax}. Enter each part separately here. The main class record shows the sum only.
+        </div>
+        <div className="overflow-x-auto border rounded">
+          <table className="w-full text-sm">
+            <thead className="bg-muted">
+              <tr>
+                <th className="px-2 py-1 text-left">#</th>
+                <th className="px-2 py-1 text-left">Student</th>
+                {partMaxes.map((m, i) => (
+                  <th key={i} className="px-2 py-1 text-center">
+                    Part {i + 1}
+                    <div className="text-[10px] font-normal">/{m}</div>
+                  </th>
+                ))}
+                <th className="px-2 py-1 text-center bg-primary/10">Total /{totalMax}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((stu, i) => {
+                const rec = scoreMap[stu.id]?.[assessment.id] ?? {};
+                const sum = partMaxes.reduce((s, _, idx) => {
+                  const v = rec[idx + 1];
+                  return s + (v ?? 0);
+                }, 0);
+                const anyEntered = partMaxes.some((_, idx) => rec[idx + 1] !== null && rec[idx + 1] !== undefined);
+                return (
+                  <tr key={stu.id} className={`border-t ${(stu.sex ?? "M").toUpperCase() === "F" ? "bg-pink-50/40" : ""}`}>
+                    <td className="px-2 py-1 text-muted-foreground">{i + 1}</td>
+                    <td className="px-2 py-1 font-medium">{stu.last_name}, {stu.first_name}</td>
+                    {partMaxes.map((m, idx) => {
+                      const part = idx + 1;
+                      const cur = rec[part] ?? null;
+                      return (
+                        <td key={idx} className="px-1 py-1">
+                          <PartInput
+                            initial={cur}
+                            max={m}
+                            onSave={(v) => onSaveScore(stu.id, assessment.id, v, part)}
+                          />
+                        </td>
+                      );
+                    })}
+                    <td className="px-2 py-1 text-center font-mono font-semibold bg-primary/5">
+                      {anyEntered ? Math.round(sum) : ""}
+                    </td>
+                  </tr>
+                );
+              })}
+              {!sorted.length && (
+                <tr><td colSpan={partMaxes.length + 3} className="text-center text-muted-foreground py-6">No students.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <DialogFooter>
+          <Button onClick={onClose}>Done</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PartInput({
+  initial,
+  max,
+  onSave,
+}: {
+  initial: number | null;
+  max: number;
+  onSave: (v: number | null) => void;
+}) {
+  const [val, setVal] = useState(initial?.toString() ?? "");
+  const ref = useRef(initial);
+  useEffect(() => {
+    setVal(initial?.toString() ?? "");
+    ref.current = initial;
+  }, [initial]);
+  return (
+    <Input
+      type="number"
+      inputMode="decimal"
+      min={0}
+      max={max}
+      value={val}
+      onChange={(e) => setVal(e.target.value)}
+      onBlur={() => {
+        const num = val === "" ? null : Number(val);
+        if (num === ref.current) return;
+        if (num !== null && (Number.isNaN(num) || num < 0 || num > max)) {
+          toast.error(`Score must be 0–${max}`);
+          setVal(ref.current?.toString() ?? "");
+          return;
+        }
+        if (ref.current !== null && ref.current !== undefined) {
+          const ok = confirm(`Replace existing ${ref.current} with ${num === null ? "(blank)" : num}?`);
+          if (!ok) { setVal(ref.current?.toString() ?? ""); return; }
+        }
+        onSave(num);
+      }}
+      className="w-16 h-8 text-center text-sm font-mono"
+      placeholder={`/${max}`}
+    />
+  );
+}
+
 
 /* -------------------- Summary -------------------- */
 

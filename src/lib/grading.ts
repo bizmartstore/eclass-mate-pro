@@ -67,18 +67,16 @@ export interface Assessment {
   name: string;
   highest_score: number;
   additional_max_score?: number | null;
+  extra_max_scores?: number[] | null;
   category: Category;
   position: number;
   notes?: string | null;
 }
 
-export interface PartScore {
-  p1: number | null;
-  p2: number | null;
-}
+/** Scores by part number: 1 = base, 2..N = extra parts. */
+export type PartScore = { [part: number]: number | null };
 
 export interface ScoreMap {
-  // student_id -> assessment_id -> { p1, p2 }
   [studentId: string]: { [assessmentId: string]: PartScore };
 }
 
@@ -89,8 +87,25 @@ export interface CategoryResult {
   ws: number;
 }
 
+export function extraMaxes(a: Assessment): number[] {
+  if (a.extra_max_scores && a.extra_max_scores.length)
+    return a.extra_max_scores.map((n) => Number(n) || 0).filter((n) => n > 0);
+  if (a.additional_max_score && Number(a.additional_max_score) > 0)
+    return [Number(a.additional_max_score)];
+  return [];
+}
+
 export function assessmentMax(a: Assessment): number {
-  return Number(a.highest_score || 0) + Number(a.additional_max_score || 0);
+  return Number(a.highest_score || 0) + extraMaxes(a).reduce((s, n) => s + n, 0);
+}
+
+export function partMax(a: Assessment, part: number): number {
+  if (part <= 1) return Number(a.highest_score || 0);
+  return extraMaxes(a)[part - 2] ?? 0;
+}
+
+export function partCount(a: Assessment): number {
+  return 1 + extraMaxes(a).length;
 }
 
 export function partScoreSum(
@@ -98,8 +113,11 @@ export function partScoreSum(
 ): number | null {
   if (rec === null || rec === undefined) return null;
   if (typeof rec === "number") return Number.isNaN(rec) ? null : rec;
-  if (rec.p1 === null && rec.p2 === null) return null;
-  return (rec.p1 ?? 0) + (rec.p2 ?? 0);
+  const vals = Object.values(rec).filter(
+    (v): v is number => v !== null && v !== undefined && !Number.isNaN(v as number),
+  );
+  if (!vals.length) return null;
+  return vals.reduce((s, v) => s + v, 0);
 }
 
 export function computeCategory(

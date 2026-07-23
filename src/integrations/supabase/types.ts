@@ -19,6 +19,7 @@ export type Database = {
           additional_max_score: number | null
           category: string
           created_at: string
+          extra_max_scores: number[]
           highest_score: number
           id: string
           name: string
@@ -33,6 +34,7 @@ export type Database = {
           additional_max_score?: number | null
           category: string
           created_at?: string
+          extra_max_scores?: number[]
           highest_score?: number
           id?: string
           name: string
@@ -47,6 +49,7 @@ export type Database = {
           additional_max_score?: number | null
           category?: string
           created_at?: string
+          extra_max_scores?: number[]
           highest_score?: number
           id?: string
           name?: string

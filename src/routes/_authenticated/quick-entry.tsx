@@ -14,7 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { Assessment } from "@/lib/grading";
+import { extraMaxes, partMax, type Assessment } from "@/lib/grading";
 
 export const Route = createFileRoute("/_authenticated/quick-entry")({
   head: () => ({
@@ -42,7 +42,7 @@ function QuickEntry() {
   const [sectionId, setSectionId] = useState<string>("");
   const [term, setTerm] = useState<string>("1");
   const [assessmentId, setAssessmentId] = useState<string>("");
-  const [part, setPart] = useState<"1" | "2">("1");
+  const [part, setPart] = useState<number>(1);
 
   const { data: sections = [] } = useQuery({
     queryKey: ["sections"],
@@ -75,12 +75,10 @@ function QuickEntry() {
   });
 
   const assessment = assessments.find((a) => a.id === assessmentId) ?? null;
-  const hasP2 =
-    !!assessment?.additional_max_score && assessment.additional_max_score > 0;
-  const max =
-    part === "2"
-      ? Number(assessment?.additional_max_score ?? 0)
-      : Number(assessment?.highest_score ?? 0);
+  const extras = assessment ? extraMaxes(assessment) : [];
+  const totalParts = 1 + extras.length;
+  const hasParts = extras.length > 0;
+  const max = assessment ? partMax(assessment, part) : 0;
 
   const { data: students = [] } = useQuery({
     queryKey: ["students", sectionId],
@@ -122,11 +120,10 @@ function QuickEntry() {
   });
 
   const scoreLookup = useMemo(() => {
-    const m: Record<string, { p1: number | null; p2: number | null }> = {};
+    const m: Record<string, Record<number, number | null>> = {};
     for (const r of scoresRaw as any[]) {
-      if (!m[r.student_id]) m[r.student_id] = { p1: null, p2: null };
-      if (r.part === 2) m[r.student_id].p2 = r.score;
-      else m[r.student_id].p1 = r.score;
+      if (!m[r.student_id]) m[r.student_id] = {};
+      m[r.student_id][Number(r.part) || 1] = r.score;
     }
     return m;
   }, [scoresRaw]);
@@ -153,7 +150,7 @@ function QuickEntry() {
         teacher_id: u.user.id,
         student_id: studentId,
         assessment_id: assessmentId,
-        part: Number(part),
+        part,
         score,
       },
       { onConflict: "student_id,assessment_id,part" },
@@ -223,26 +220,24 @@ function QuickEntry() {
           </div>
         </div>
 
-        {hasP2 && (
+        {hasParts && (
           <div className="space-y-1">
             <Label className="text-xs">Which part are you entering?</Label>
             <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant={part === "1" ? "default" : "outline"}
-                onClick={() => setPart("1")}
-                className={part === "1" ? "" : "bg-blue-50"}
-              >
-                Part 1 · max {assessment?.highest_score}
-              </Button>
-              <Button
-                type="button"
-                variant={part === "2" ? "default" : "outline"}
-                onClick={() => setPart("2")}
-                className={part === "2" ? "" : "bg-amber-50"}
-              >
-                Part 2 · max {assessment?.additional_max_score}
-              </Button>
+              {Array.from({ length: totalParts }).map((_, idx) => {
+                const p = idx + 1;
+                const pm = assessment ? partMax(assessment, p) : 0;
+                return (
+                  <Button
+                    key={p}
+                    type="button"
+                    variant={part === p ? "default" : "outline"}
+                    onClick={() => setPart(p)}
+                  >
+                    Part {p} · max {pm}
+                  </Button>
+                );
+              })}
             </div>
           </div>
         )}
@@ -251,9 +246,12 @@ function QuickEntry() {
       {assessment && (
         <Card className="divide-y">
           {sortedStudents.map((s: any, i) => {
-            const rec = scoreLookup[s.id] ?? { p1: null, p2: null };
-            const current = part === "2" ? rec.p2 : rec.p1;
-            const other = part === "2" ? rec.p1 : rec.p2;
+            const rec = scoreLookup[s.id] ?? {};
+            const current = rec[part] ?? null;
+            const otherEntries = Object.entries(rec)
+              .filter(([p, v]) => Number(p) !== part && v !== null && v !== undefined)
+              .map(([p, v]) => `P${p}: ${v}`)
+              .join(" · ");
             return (
               <StudentRow
                 key={s.id}
@@ -261,8 +259,7 @@ function QuickEntry() {
                 name={`${s.last_name}, ${s.first_name}`}
                 sex={(s.sex ?? "M").toUpperCase()}
                 current={current}
-                other={other}
-                otherLabel={hasP2 ? (part === "2" ? "P1" : "P2") : null}
+                otherLabel={hasParts && otherEntries ? otherEntries : null}
                 max={max}
                 onSave={(v) => saveScore(s.id, v, current)}
               />
@@ -289,7 +286,6 @@ function StudentRow({
   name,
   sex,
   current,
-  other,
   otherLabel,
   max,
   onSave,
@@ -298,7 +294,6 @@ function StudentRow({
   name: string;
   sex: string;
   current: number | null;
-  other: number | null;
   otherLabel: string | null;
   max: number;
   onSave: (v: number | null) => Promise<boolean>;
@@ -317,7 +312,7 @@ function StudentRow({
         <div className="font-medium text-sm truncate">{name}</div>
         <div className="text-[10px] text-muted-foreground">
           {sex === "F" ? "Female" : "Male"}
-          {otherLabel && other !== null && ` · ${otherLabel}: ${other}`}
+          {otherLabel && ` · ${otherLabel}`}
         </div>
       </div>
       <Input
