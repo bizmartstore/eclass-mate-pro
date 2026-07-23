@@ -220,26 +220,24 @@ function QuickEntry() {
           </div>
         </div>
 
-        {hasP2 && (
+        {hasParts && (
           <div className="space-y-1">
             <Label className="text-xs">Which part are you entering?</Label>
             <div className="grid grid-cols-2 gap-2">
-              <Button
-                type="button"
-                variant={part === "1" ? "default" : "outline"}
-                onClick={() => setPart("1")}
-                className={part === "1" ? "" : "bg-blue-50"}
-              >
-                Part 1 · max {assessment?.highest_score}
-              </Button>
-              <Button
-                type="button"
-                variant={part === "2" ? "default" : "outline"}
-                onClick={() => setPart("2")}
-                className={part === "2" ? "" : "bg-amber-50"}
-              >
-                Part 2 · max {assessment?.additional_max_score}
-              </Button>
+              {Array.from({ length: totalParts }).map((_, idx) => {
+                const p = idx + 1;
+                const pm = assessment ? partMax(assessment, p) : 0;
+                return (
+                  <Button
+                    key={p}
+                    type="button"
+                    variant={part === p ? "default" : "outline"}
+                    onClick={() => setPart(p)}
+                  >
+                    Part {p} · max {pm}
+                  </Button>
+                );
+              })}
             </div>
           </div>
         )}
@@ -248,9 +246,12 @@ function QuickEntry() {
       {assessment && (
         <Card className="divide-y">
           {sortedStudents.map((s: any, i) => {
-            const rec = scoreLookup[s.id] ?? { p1: null, p2: null };
-            const current = part === "2" ? rec.p2 : rec.p1;
-            const other = part === "2" ? rec.p1 : rec.p2;
+            const rec = scoreLookup[s.id] ?? {};
+            const current = rec[part] ?? null;
+            const otherEntries = Object.entries(rec)
+              .filter(([p, v]) => Number(p) !== part && v !== null && v !== undefined)
+              .map(([p, v]) => `P${p}: ${v}`)
+              .join(" · ");
             return (
               <StudentRow
                 key={s.id}
@@ -258,8 +259,7 @@ function QuickEntry() {
                 name={`${s.last_name}, ${s.first_name}`}
                 sex={(s.sex ?? "M").toUpperCase()}
                 current={current}
-                other={other}
-                otherLabel={hasP2 ? (part === "2" ? "P1" : "P2") : null}
+                otherLabel={hasParts && otherEntries ? otherEntries : null}
                 max={max}
                 onSave={(v) => saveScore(s.id, v, current)}
               />
