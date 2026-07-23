@@ -14,7 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import type { Assessment } from "@/lib/grading";
+import { extraMaxes, partMax, type Assessment } from "@/lib/grading";
 
 export const Route = createFileRoute("/_authenticated/quick-entry")({
   head: () => ({
