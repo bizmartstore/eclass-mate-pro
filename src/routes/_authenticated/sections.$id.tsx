@@ -596,20 +596,24 @@ function TermGrid({
       name,
       notes,
       highest_score,
-      additional_max_score,
+      extra_max_scores,
     }: {
       id: string;
       name: string;
       notes: string;
       highest_score: number;
-      additional_max_score: number | null;
+      extra_max_scores: number[];
     }) => {
+      const additional_max_score = extra_max_scores.length
+        ? extra_max_scores.reduce((s, n) => s + n, 0)
+        : null;
       const { error } = await supabase
         .from("assessments")
         .update({
           name,
           notes: notes || null,
           highest_score,
+          extra_max_scores,
           additional_max_score,
         })
         .eq("id", id);
