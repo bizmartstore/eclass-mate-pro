@@ -120,11 +120,10 @@ function QuickEntry() {
   });
 
   const scoreLookup = useMemo(() => {
-    const m: Record<string, { p1: number | null; p2: number | null }> = {};
+    const m: Record<string, Record<number, number | null>> = {};
     for (const r of scoresRaw as any[]) {
-      if (!m[r.student_id]) m[r.student_id] = { p1: null, p2: null };
-      if (r.part === 2) m[r.student_id].p2 = r.score;
-      else m[r.student_id].p1 = r.score;
+      if (!m[r.student_id]) m[r.student_id] = {};
+      m[r.student_id][Number(r.part) || 1] = r.score;
     }
     return m;
   }, [scoresRaw]);
@@ -151,7 +150,7 @@ function QuickEntry() {
         teacher_id: u.user.id,
         student_id: studentId,
         assessment_id: assessmentId,
-        part: Number(part),
+        part,
         score,
       },
       { onConflict: "student_id,assessment_id,part" },
