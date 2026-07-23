@@ -635,7 +635,9 @@ function TermGrid({
   });
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const editingAssessment = (assessments as Assessment[]).find((a) => a.id === editingId) ?? null;
+  const detailsAssessment = (assessments as Assessment[]).find((a) => a.id === detailsId) ?? null;
 
   const saveScore = useCallback(
     async (studentId: string, assessmentId: string, score: number | null, part: number) => {
