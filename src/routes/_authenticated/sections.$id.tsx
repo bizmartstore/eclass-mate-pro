@@ -545,12 +545,11 @@ function TermGrid({
   });
 
   const scoreMap = useMemo(() => {
-    const m: Record<string, Record<string, { p1: number | null; p2: number | null }>> = {};
+    const m: Record<string, Record<string, Record<number, number | null>>> = {};
     for (const r of scoresRaw as any[]) {
       if (!m[r.student_id]) m[r.student_id] = {};
-      if (!m[r.student_id][r.assessment_id]) m[r.student_id][r.assessment_id] = { p1: null, p2: null };
-      if (r.part === 2) m[r.student_id][r.assessment_id].p2 = r.score;
-      else m[r.student_id][r.assessment_id].p1 = r.score;
+      if (!m[r.student_id][r.assessment_id]) m[r.student_id][r.assessment_id] = {};
+      m[r.student_id][r.assessment_id][Number(r.part) || 1] = r.score;
     }
     return m;
   }, [scoresRaw]);
