@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Trash2, AlertTriangle } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { pinToAuthPassword } from "@/lib/auth-pin";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -52,7 +53,7 @@ function SettingsPage() {
     // Verify PIN by re-authenticating
     const { error } = await supabase.auth.signInWithPassword({
       email: u.user.email,
-      password: pin,
+      password: pinToAuthPassword(u.user.email, pin),
     });
     if (error) {
       setBusy(false);

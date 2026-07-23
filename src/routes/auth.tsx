@@ -3,6 +3,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { GraduationCap } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { pinToAuthPassword } from "@/lib/auth-pin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,6 +12,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { PinKeypad } from "@/components/PinKeypad";
 
 export const Route = createFileRoute("/auth")({
+  // Auth uses localStorage session + client-only UI; SSR causes React #418 hydration mismatches.
+  ssr: false,
   component: AuthPage,
 });
 
@@ -37,9 +40,10 @@ function AuthPage() {
       return;
     }
     setBusy(true);
+    const email = loginEmail.trim();
     const { error } = await supabase.auth.signInWithPassword({
-      email: loginEmail.trim(),
-      password: loginPin,
+      email,
+      password: pinToAuthPassword(email, loginPin),
     });
     setBusy(false);
     if (error) {
@@ -67,17 +71,24 @@ function AuthPage() {
       return;
     }
     setBusy(true);
-    const { error } = await supabase.auth.signUp({
-      email: regEmail.trim(),
-      password: regPin,
+    const email = regEmail.trim();
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password: pinToAuthPassword(email, regPin),
       options: {
         emailRedirectTo: window.location.origin,
-        data: { full_name: fullName, school_name: school },
+        data: { full_name: fullName.trim(), school_name: school.trim() },
       },
     });
     setBusy(false);
     if (error) {
       toast.error(error.message);
+      return;
+    }
+    if (!data.session) {
+      toast.success("Account created. Check your email to confirm, then sign in.");
+      setTab("login");
+      setLoginEmail(email);
       return;
     }
     toast.success("Account created. You're signed in.");
