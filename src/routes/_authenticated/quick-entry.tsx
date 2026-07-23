@@ -75,12 +75,10 @@ function QuickEntry() {
   });
 
   const assessment = assessments.find((a) => a.id === assessmentId) ?? null;
-  const hasP2 =
-    !!assessment?.additional_max_score && assessment.additional_max_score > 0;
-  const max =
-    part === "2"
-      ? Number(assessment?.additional_max_score ?? 0)
-      : Number(assessment?.highest_score ?? 0);
+  const extras = assessment ? extraMaxes(assessment) : [];
+  const totalParts = 1 + extras.length;
+  const hasParts = extras.length > 0;
+  const max = assessment ? partMax(assessment, part) : 0;
 
   const { data: students = [] } = useQuery({
     queryKey: ["students", sectionId],
