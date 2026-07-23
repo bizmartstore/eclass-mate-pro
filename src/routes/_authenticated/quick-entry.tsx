@@ -286,7 +286,6 @@ function StudentRow({
   name,
   sex,
   current,
-  other,
   otherLabel,
   max,
   onSave,
@@ -295,7 +294,6 @@ function StudentRow({
   name: string;
   sex: string;
   current: number | null;
-  other: number | null;
   otherLabel: string | null;
   max: number;
   onSave: (v: number | null) => Promise<boolean>;
@@ -314,7 +312,7 @@ function StudentRow({
         <div className="font-medium text-sm truncate">{name}</div>
         <div className="text-[10px] text-muted-foreground">
           {sex === "F" ? "Female" : "Male"}
-          {otherLabel && other !== null && ` · ${otherLabel}: ${other}`}
+          {otherLabel && ` · ${otherLabel}`}
         </div>
       </div>
       <Input
