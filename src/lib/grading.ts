@@ -5,17 +5,31 @@ export type SubjectType =
   | "ACADEMIC_ELECTIVE"
   | "ACADEMIC_ELECTIVE_FAS"
   | "TECHPRO_ELECTIVE"
-  | "TECHPRO_WORK_IMMERSION";
+  | "TECHPRO_WORK_IMMERSION"
+  | "OLD_CORE"
+  | "OLD_ACADEMIC"
+  | "OLD_WORK_IMMERSION"
+  | "OLD_TVL_SPORTS_ARTS";
 
 export const SUBJECT_TYPES: { value: SubjectType; label: string }[] = [
-  { value: "CORE", label: "Core Subject" },
-  { value: "ACADEMIC_ELECTIVE", label: "Academic Elective" },
+  { value: "CORE", label: "New: Core Subject (20/50/30)" },
+  { value: "ACADEMIC_ELECTIVE", label: "New: Academic Elective (20/50/30)" },
   {
     value: "ACADEMIC_ELECTIVE_FAS",
-    label: "Academic Elective (Field Experience / Sports / Arts)",
+    label: "New: Academic Elective – Field Exp./Sports/Arts (15/70/15)",
   },
-  { value: "TECHPRO_ELECTIVE", label: "TechPro Elective" },
-  { value: "TECHPRO_WORK_IMMERSION", label: "TechPro Work Immersion" },
+  { value: "TECHPRO_ELECTIVE", label: "New: TechPro Elective (15/65/20)" },
+  { value: "TECHPRO_WORK_IMMERSION", label: "New: TechPro Work Immersion (20/80/0)" },
+  { value: "OLD_CORE", label: "Old: Core Subjects – All Tracks (25/50/25)" },
+  { value: "OLD_ACADEMIC", label: "Old: Academic Track except Immersion (25/45/30)" },
+  {
+    value: "OLD_WORK_IMMERSION",
+    label: "Old: Work Immersion / Culminating Activity – Academic (35/40/25)",
+  },
+  {
+    value: "OLD_TVL_SPORTS_ARTS",
+    label: "Old: TVL / Sports / Arts and Design Track (20/60/20)",
+  },
 ];
 
 export interface Weights {
@@ -35,6 +49,14 @@ export function getWeights(t: SubjectType): Weights {
       return { ww: 0.15, pt: 0.65, st: 0.2 };
     case "TECHPRO_WORK_IMMERSION":
       return { ww: 0.2, pt: 0.8, st: 0 };
+    case "OLD_CORE":
+      return { ww: 0.25, pt: 0.5, st: 0.25 };
+    case "OLD_ACADEMIC":
+      return { ww: 0.25, pt: 0.45, st: 0.3 };
+    case "OLD_WORK_IMMERSION":
+      return { ww: 0.35, pt: 0.4, st: 0.25 };
+    case "OLD_TVL_SPORTS_ARTS":
+      return { ww: 0.2, pt: 0.6, st: 0.2 };
   }
 }
 
@@ -44,24 +66,62 @@ export interface Assessment {
   id: string;
   name: string;
   highest_score: number;
+  additional_max_score?: number | null;
+  extra_max_scores?: number[] | null;
   category: Category;
   position: number;
+  notes?: string | null;
 }
 
+/** Scores by part number: 1 = base, 2..N = extra parts. */
+export type PartScore = { [part: number]: number | null };
+
 export interface ScoreMap {
-  // student_id -> assessment_id -> score
-  [studentId: string]: { [assessmentId: string]: number | null };
+  [studentId: string]: { [assessmentId: string]: PartScore };
 }
 
 export interface CategoryResult {
   total: number;
   hps: number;
-  ps: number; // percentage score
-  ws: number; // weighted score
+  ps: number;
+  ws: number;
+}
+
+export function extraMaxes(a: Assessment): number[] {
+  if (a.extra_max_scores && a.extra_max_scores.length)
+    return a.extra_max_scores.map((n) => Number(n) || 0).filter((n) => n > 0);
+  if (a.additional_max_score && Number(a.additional_max_score) > 0)
+    return [Number(a.additional_max_score)];
+  return [];
+}
+
+export function assessmentMax(a: Assessment): number {
+  return Number(a.highest_score || 0) + extraMaxes(a).reduce((s, n) => s + n, 0);
+}
+
+export function partMax(a: Assessment, part: number): number {
+  if (part <= 1) return Number(a.highest_score || 0);
+  return extraMaxes(a)[part - 2] ?? 0;
+}
+
+export function partCount(a: Assessment): number {
+  return 1 + extraMaxes(a).length;
+}
+
+export function partScoreSum(
+  rec: PartScore | number | null | undefined,
+): number | null {
+  if (rec === null || rec === undefined) return null;
+  if (typeof rec === "number") return Number.isNaN(rec) ? null : rec;
+  const vals = Object.values(rec).filter(
+    (v): v is number => v !== null && v !== undefined && !Number.isNaN(v as number),
+  );
+  if (!vals.length) return null;
+  return vals.reduce((s, v) => s + v, 0);
 }
 
 export function computeCategory(
-  scores: { [aid: string]: number | null },
+  scores: { [aid: string]: PartScore | number | null | undefined },
   assessments: Assessment[],
   weight: number,
 ): CategoryResult {
@@ -69,10 +129,10 @@ export function computeCategory(
   let hps = 0;
   let any = false;
   for (const a of assessments) {
-    const s = scores[a.id];
-    if (s !== undefined && s !== null && !Number.isNaN(s)) {
-      total += Number(s);
-      hps += Number(a.highest_score);
+    const s = partScoreSum(scores[a.id]);
+    if (s !== null && !Number.isNaN(s)) {
+      total += s;
+      hps += assessmentMax(a);
       any = true;
     }
   }
@@ -143,7 +203,7 @@ export interface TermComputation {
 }
 
 export function computeTerm(
-  studentScores: { [aid: string]: number | null },
+  studentScores: { [aid: string]: PartScore | number | null | undefined },
   assessmentsByCat: { WW: Assessment[]; PT: Assessment[]; ST: Assessment[] },
   weights: Weights,
   table: TransmutationRow[],

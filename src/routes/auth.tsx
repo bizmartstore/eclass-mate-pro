@@ -3,7 +3,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { GraduationCap } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
-import { pinToAuthPassword } from "@/lib/auth-pin";
+import { normalizeEmail, pinToAuthPassword } from "@/lib/auth-pin";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -40,11 +40,19 @@ function AuthPage() {
       return;
     }
     setBusy(true);
-    const email = loginEmail.trim();
-    const { error } = await supabase.auth.signInWithPassword({
-      email,
-      password: pinToAuthPassword(email, loginPin),
-    });
+    const email = normalizeEmail(loginEmail);
+    const password = await pinToAuthPassword(email, loginPin);
+    let { error } = await supabase.auth.signInWithPassword({ email, password });
+
+    // Migrate accounts that were created with the raw PIN as the password.
+    if (error) {
+      const legacyLogin = await supabase.auth.signInWithPassword({ email, password: loginPin });
+      error = legacyLogin.error;
+      if (!legacyLogin.error) {
+        await supabase.auth.updateUser({ password });
+      }
+    }
+
     setBusy(false);
     if (error) {
       toast.error("Invalid email or PIN");
@@ -71,10 +79,11 @@ function AuthPage() {
       return;
     }
     setBusy(true);
-    const email = regEmail.trim();
+    const email = normalizeEmail(regEmail);
+    const password = await pinToAuthPassword(email, regPin);
     const { data, error } = await supabase.auth.signUp({
       email,
-      password: pinToAuthPassword(email, regPin),
+      password,
       options: {
         emailRedirectTo: window.location.origin,
         data: { full_name: fullName.trim(), school_name: school.trim() },
