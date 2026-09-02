@@ -380,8 +380,10 @@ function InputDataTab({ section }: { section: Record<string, any> }) {
     school_year: section.school_year,
     semester: section.semester,
     adviser: section.adviser ?? "",
-    prepared_by: section.prepared_by ?? section.teacher_name ?? "",
-    checked_by: section.checked_by ?? section.adviser ?? "",
+    prepared_by: (section as any).prepared_by ?? section.teacher_name ?? "",
+    prepared_by_position: (section as any).prepared_by_position ?? "Subject Teacher",
+    checked_by: (section as any).checked_by ?? section.adviser ?? "",
+    checked_by_position: (section as any).checked_by_position ?? "School Head / Principal",
   });
 
   // keep form in sync when section is refetched (e.g. after save or external update)
@@ -403,20 +405,24 @@ function InputDataTab({ section }: { section: Record<string, any> }) {
       semester: section.semester,
       adviser: section.adviser ?? "",
       prepared_by: (section as any).prepared_by ?? section.teacher_name ?? "",
+      prepared_by_position: (section as any).prepared_by_position ?? "Subject Teacher",
       checked_by: (section as any).checked_by ?? section.adviser ?? "",
+      checked_by_position: (section as any).checked_by_position ?? "School Head / Principal",
     }));
-  }, [section.id, (section as any).prepared_by, (section as any).checked_by, section.teacher_name, section.adviser, section.region, section.division, section.school_name, section.school_id, section.subject_name, section.subject_type, section.grade_level, section.track, section.strand, section.section_name, section.school_year, section.semester]);
+  }, [section.id, (section as any).prepared_by, (section as any).prepared_by_position, (section as any).checked_by, (section as any).checked_by_position, section.teacher_name, section.adviser, section.region, section.division, section.school_name, section.school_id, section.subject_name, section.subject_type, section.grade_level, section.track, section.strand, section.section_name, section.school_year, section.semester]);
 
   const save = useMutation({
     mutationFn: async () => {
       // Try to save with new signature columns; fallback if columns not yet migrated
       const payload: Record<string, any> = { ...form };
       let { error } = await supabase.from("sections").update(payload).eq("id", section.id);
-      if (error && (error.code === "42703" || error.message?.includes("prepared_by") || error.message?.includes("checked_by"))) {
+      if (error && (error.code === "42703" || error.message?.includes("prepared_by") || error.message?.includes("checked_by") || error.message?.includes("prepared_by_position") || error.message?.includes("checked_by_position"))) {
         // columns missing on remote DB (migration not yet applied) -> fallback to teacher_name/adviser
         const fallback: Record<string, any> = { ...form };
         delete fallback.prepared_by;
+        delete fallback.prepared_by_position;
         delete fallback.checked_by;
+        delete fallback.checked_by_position;
         fallback.teacher_name = form.prepared_by || form.teacher_name;
         fallback.adviser = form.checked_by || form.adviser;
         const { error: fbError } = await supabase.from("sections").update(fallback).eq("id", section.id);
@@ -479,21 +485,37 @@ function InputDataTab({ section }: { section: Record<string, any> }) {
               </SelectContent>
             </Select>
           </Field>
-          <Field label="Prepared by" className="md:col-span-2">
+          <Field label="Prepared by (name)" >
             <Input
               value={form.prepared_by}
               onChange={(e) => setForm({ ...form, prepared_by: e.target.value })}
-              placeholder="e.g. Juan Dela Cruz - Subject Teacher"
+              placeholder="e.g. Juan Dela Cruz"
             />
-            <p className="text-[11px] text-muted-foreground mt-1">Shown at bottom-left of each Term sheet. Leave blank to use Teacher Name.</p>
+            <p className="text-[11px] text-muted-foreground mt-1">Bottom-left name. Blank = Teacher Name.</p>
           </Field>
-          <Field label="Checked by" className="md:col-span-2">
+          <Field label="Prepared by - Position" >
+            <Input
+              value={form.prepared_by_position}
+              onChange={(e) => setForm({ ...form, prepared_by_position: e.target.value })}
+              placeholder="e.g. Subject Teacher, Master Teacher I"
+            />
+            <p className="text-[11px] text-muted-foreground mt-1">Title under signature. Editable.</p>
+          </Field>
+          <Field label="Checked by (name)" >
             <Input
               value={form.checked_by}
               onChange={(e) => setForm({ ...form, checked_by: e.target.value })}
-              placeholder="e.g. Maria Santos - School Principal"
+              placeholder="e.g. Maria Santos"
             />
-            <p className="text-[11px] text-muted-foreground mt-1">Shown at bottom-right of each Term sheet. Leave blank to use Adviser.</p>
+            <p className="text-[11px] text-muted-foreground mt-1">Bottom-right name. Blank = Adviser.</p>
+          </Field>
+          <Field label="Checked by - Position" >
+            <Input
+              value={form.checked_by_position}
+              onChange={(e) => setForm({ ...form, checked_by_position: e.target.value })}
+              placeholder="e.g. Department Head, Principal II"
+            />
+            <p className="text-[11px] text-muted-foreground mt-1">Title under signature. Editable (not fixed to Principal).</p>
           </Field>
         </div>
         <div className="flex justify-end mt-4">

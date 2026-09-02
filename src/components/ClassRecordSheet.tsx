@@ -153,6 +153,8 @@ export function ClassRecordSheet({
 
   const preparedBy = String((section as any).prepared_by ?? (section as any).teacher_name ?? "").trim();
   const checkedBy = String((section as any).checked_by ?? (section as any).adviser ?? "").trim();
+  const preparedByPos = String((section as any).prepared_by_position ?? "Subject Teacher").trim() || "Subject Teacher";
+  const checkedByPos = String((section as any).checked_by_position ?? "School Head / Principal").trim() || "School Head / Principal";
 
   const totalCols =
     2 +
@@ -478,7 +480,7 @@ export function ClassRecordSheet({
           <div className="font-bold uppercase text-[11px] tracking-wide border-b border-black sm:border-0 pb-0.5 min-w-[180px] max-w-[260px] w-full text-center sm:text-left">
             {preparedBy || "_________________________"}
           </div>
-          <div className="text-[9px] italic mt-1">Subject Teacher</div>
+          <div className="text-[9px] italic mt-1">{preparedByPos}</div>
         </div>
         <div className="flex-1 flex flex-col items-center sm:items-end text-center sm:text-right min-w-0">
           <div className="text-[10px] uppercase tracking-wide">Checked by:</div>
@@ -486,7 +488,7 @@ export function ClassRecordSheet({
           <div className="font-bold uppercase text-[11px] tracking-wide border-b border-black sm:border-0 pb-0.5 min-w-[180px] max-w-[260px] w-full text-center sm:text-right">
             {checkedBy || "_________________________"}
           </div>
-          <div className="text-[9px] italic mt-1">School Head / Principal</div>
+          <div className="text-[9px] italic mt-1">{checkedByPos}</div>
         </div>
       </div>
     </div>

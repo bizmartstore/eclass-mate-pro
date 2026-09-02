@@ -101,11 +101,13 @@ export type Database = {
         Row: {
           adviser: string | null
           checked_by: string | null
+          checked_by_position: string | null
           created_at: string
           division: string | null
           grade_level: string
           id: string
           prepared_by: string | null
+          prepared_by_position: string | null
           region: string | null
           school_id: string | null
           school_name: string | null
@@ -123,11 +125,13 @@ export type Database = {
         Insert: {
           adviser?: string | null
           checked_by?: string | null
+          checked_by_position?: string | null
           created_at?: string
           division?: string | null
           grade_level: string
           id?: string
           prepared_by?: string | null
+          prepared_by_position?: string | null
           region?: string | null
           school_id?: string | null
           school_name?: string | null
@@ -145,11 +149,13 @@ export type Database = {
         Update: {
           adviser?: string | null
           checked_by?: string | null
+          checked_by_position?: string | null
           created_at?: string
           division?: string | null
           grade_level?: string
           id?: string
           prepared_by?: string | null
+          prepared_by_position?: string | null
           region?: string | null
           school_id?: string | null
           school_name?: string | null
