@@ -100,10 +100,12 @@ export type Database = {
       sections: {
         Row: {
           adviser: string | null
+          checked_by: string | null
           created_at: string
           division: string | null
           grade_level: string
           id: string
+          prepared_by: string | null
           region: string | null
           school_id: string | null
           school_name: string | null
@@ -120,10 +122,12 @@ export type Database = {
         }
         Insert: {
           adviser?: string | null
+          checked_by?: string | null
           created_at?: string
           division?: string | null
           grade_level: string
           id?: string
+          prepared_by?: string | null
           region?: string | null
           school_id?: string | null
           school_name?: string | null
@@ -140,10 +144,12 @@ export type Database = {
         }
         Update: {
           adviser?: string | null
+          checked_by?: string | null
           created_at?: string
           division?: string | null
           grade_level?: string
           id?: string
+          prepared_by?: string | null
           region?: string | null
           school_id?: string | null
           school_name?: string | null

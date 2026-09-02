@@ -151,6 +151,9 @@ export function ClassRecordSheet({
   const subjectTypeLabel =
     SUBJECT_TYPES.find((t) => t.value === subjectType)?.label ?? subjectType;
 
+  const preparedBy = String((section as any).prepared_by ?? (section as any).teacher_name ?? "").trim();
+  const checkedBy = String((section as any).checked_by ?? (section as any).adviser ?? "").trim();
+
   const totalCols =
     2 +
     activeCats.reduce((acc, c) => acc + byCat[c].length + 3, 0) +
@@ -464,6 +467,27 @@ export function ClassRecordSheet({
             )}
           </tbody>
         </table>
+      </div>
+
+      {/* Signature footer - Prepared by (left) / Checked by (right) with space for handwritten signature */}
+      <div className="mt-10 flex flex-col sm:flex-row justify-between gap-8 px-2 sm:px-6 print:mt-8 print:gap-4">
+        <div className="flex-1 flex flex-col items-center sm:items-start text-center sm:text-left min-w-0">
+          <div className="text-[10px] uppercase tracking-wide">Prepared by:</div>
+          {/* Signature space - blank area for handwritten signature */}
+          <div className="h-14 sm:h-16 w-full max-w-[260px] border-b border-black mt-6 mb-2 print:h-14" aria-hidden />
+          <div className="font-bold uppercase text-[11px] tracking-wide border-b border-black sm:border-0 pb-0.5 min-w-[180px] max-w-[260px] w-full text-center sm:text-left">
+            {preparedBy || "_________________________"}
+          </div>
+          <div className="text-[9px] italic mt-1">Subject Teacher</div>
+        </div>
+        <div className="flex-1 flex flex-col items-center sm:items-end text-center sm:text-right min-w-0">
+          <div className="text-[10px] uppercase tracking-wide">Checked by:</div>
+          <div className="h-14 sm:h-16 w-full max-w-[260px] border-b border-black mt-6 mb-2 print:h-14" aria-hidden />
+          <div className="font-bold uppercase text-[11px] tracking-wide border-b border-black sm:border-0 pb-0.5 min-w-[180px] max-w-[260px] w-full text-center sm:text-right">
+            {checkedBy || "_________________________"}
+          </div>
+          <div className="text-[9px] italic mt-1">School Head / Principal</div>
+        </div>
       </div>
     </div>
   );

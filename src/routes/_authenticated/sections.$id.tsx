@@ -380,12 +380,52 @@ function InputDataTab({ section }: { section: Record<string, any> }) {
     school_year: section.school_year,
     semester: section.semester,
     adviser: section.adviser ?? "",
+    prepared_by: section.prepared_by ?? section.teacher_name ?? "",
+    checked_by: section.checked_by ?? section.adviser ?? "",
   });
+
+  // keep form in sync when section is refetched (e.g. after save or external update)
+  useEffect(() => {
+    setForm((prev) => ({
+      ...prev,
+      region: section.region ?? "",
+      division: section.division ?? "",
+      school_name: section.school_name ?? "",
+      school_id: section.school_id ?? "",
+      teacher_name: section.teacher_name ?? "",
+      subject_name: section.subject_name ?? "",
+      subject_type: section.subject_type,
+      grade_level: section.grade_level,
+      track: section.track ?? "",
+      strand: section.strand ?? "",
+      section_name: section.section_name,
+      school_year: section.school_year,
+      semester: section.semester,
+      adviser: section.adviser ?? "",
+      prepared_by: (section as any).prepared_by ?? section.teacher_name ?? "",
+      checked_by: (section as any).checked_by ?? section.adviser ?? "",
+    }));
+  }, [section.id, (section as any).prepared_by, (section as any).checked_by, section.teacher_name, section.adviser, section.region, section.division, section.school_name, section.school_id, section.subject_name, section.subject_type, section.grade_level, section.track, section.strand, section.section_name, section.school_year, section.semester]);
 
   const save = useMutation({
     mutationFn: async () => {
-      const { error } = await supabase.from("sections").update(form).eq("id", section.id);
-      if (error) throw error;
+      // Try to save with new signature columns; fallback if columns not yet migrated
+      const payload: Record<string, any> = { ...form };
+      let { error } = await supabase.from("sections").update(payload).eq("id", section.id);
+      if (error && (error.code === "42703" || error.message?.includes("prepared_by") || error.message?.includes("checked_by"))) {
+        // columns missing on remote DB (migration not yet applied) -> fallback to teacher_name/adviser
+        const fallback: Record<string, any> = { ...form };
+        delete fallback.prepared_by;
+        delete fallback.checked_by;
+        fallback.teacher_name = form.prepared_by || form.teacher_name;
+        fallback.adviser = form.checked_by || form.adviser;
+        const { error: fbError } = await supabase.from("sections").update(fallback).eq("id", section.id);
+        if (fbError) throw fbError;
+        toast.success("Saved (using fallback fields - please apply DB migration for dedicated signature columns)");
+        return;
+      } else if (error) {
+        throw error;
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["section", section.id] });
@@ -438,6 +478,22 @@ function InputDataTab({ section }: { section: Record<string, any> }) {
                 <SelectItem value="Term 3">Term 3</SelectItem>
               </SelectContent>
             </Select>
+          </Field>
+          <Field label="Prepared by" className="md:col-span-2">
+            <Input
+              value={form.prepared_by}
+              onChange={(e) => setForm({ ...form, prepared_by: e.target.value })}
+              placeholder="e.g. Juan Dela Cruz - Subject Teacher"
+            />
+            <p className="text-[11px] text-muted-foreground mt-1">Shown at bottom-left of each Term sheet. Leave blank to use Teacher Name.</p>
+          </Field>
+          <Field label="Checked by" className="md:col-span-2">
+            <Input
+              value={form.checked_by}
+              onChange={(e) => setForm({ ...form, checked_by: e.target.value })}
+              placeholder="e.g. Maria Santos - School Principal"
+            />
+            <p className="text-[11px] text-muted-foreground mt-1">Shown at bottom-right of each Term sheet. Leave blank to use Adviser.</p>
           </Field>
         </div>
         <div className="flex justify-end mt-4">
