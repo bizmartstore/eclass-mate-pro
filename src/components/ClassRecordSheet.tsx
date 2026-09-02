@@ -154,7 +154,7 @@ export function ClassRecordSheet({
   const preparedBy = String((section as any).prepared_by ?? (section as any).teacher_name ?? "").trim();
   const checkedBy = String((section as any).checked_by ?? (section as any).adviser ?? "").trim();
   const preparedByPos = String((section as any).prepared_by_position ?? "Subject Teacher").trim() || "Subject Teacher";
-  const checkedByPos = String((section as any).checked_by_position ?? "School Head / Principal").trim() || "School Head / Principal";
+  const checkedByPos = String((section as any).checked_by_position ?? "Master Teacher II").trim() || "Master Teacher II";
 
   const totalCols =
     2 +

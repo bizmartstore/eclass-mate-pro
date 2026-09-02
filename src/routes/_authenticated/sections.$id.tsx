@@ -383,7 +383,7 @@ function InputDataTab({ section }: { section: Record<string, any> }) {
     prepared_by: (section as any).prepared_by ?? section.teacher_name ?? "",
     prepared_by_position: (section as any).prepared_by_position ?? "Subject Teacher",
     checked_by: (section as any).checked_by ?? section.adviser ?? "",
-    checked_by_position: (section as any).checked_by_position ?? "School Head / Principal",
+    checked_by_position: (section as any).checked_by_position ?? "Master Teacher II",
   });
 
   // keep form in sync when section is refetched (e.g. after save or external update)
@@ -407,7 +407,7 @@ function InputDataTab({ section }: { section: Record<string, any> }) {
       prepared_by: (section as any).prepared_by ?? section.teacher_name ?? "",
       prepared_by_position: (section as any).prepared_by_position ?? "Subject Teacher",
       checked_by: (section as any).checked_by ?? section.adviser ?? "",
-      checked_by_position: (section as any).checked_by_position ?? "School Head / Principal",
+      checked_by_position: (section as any).checked_by_position ?? "Master Teacher II",
     }));
   }, [section.id, (section as any).prepared_by, (section as any).prepared_by_position, (section as any).checked_by, (section as any).checked_by_position, section.teacher_name, section.adviser, section.region, section.division, section.school_name, section.school_id, section.subject_name, section.subject_type, section.grade_level, section.track, section.strand, section.section_name, section.school_year, section.semester]);
 

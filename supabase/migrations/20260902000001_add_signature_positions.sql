@@ -9,5 +9,5 @@ SET prepared_by_position = COALESCE(prepared_by_position, 'Subject Teacher')
 WHERE prepared_by_position IS NULL;
 
 UPDATE public.sections
-SET checked_by_position = COALESCE(checked_by_position, 'School Head / Principal')
+SET checked_by_position = COALESCE(checked_by_position, 'Master Teacher II')
 WHERE checked_by_position IS NULL;
