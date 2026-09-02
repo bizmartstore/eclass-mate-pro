@@ -9,8 +9,14 @@ import {
   Save,
   Printer,
   Pencil,
+  Maximize2,
+  Minimize2,
+  ZoomIn,
+  ZoomOut,
+  Expand,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows, fetchScoresByAssessmentIds } from "@/lib/supabase-pagination";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -124,13 +130,7 @@ function StudentsTab({ sectionId }: { sectionId: string }) {
   const { data: students = [] } = useQuery({
     queryKey: ["students", sectionId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("students")
-        .select("*")
-        .eq("section_id", sectionId)
-        .order("last_name");
-      if (error) throw error;
-      return data;
+      return fetchAllRows("students", "*", (q) => q.eq("section_id", sectionId).order("last_name"));
     },
   });
 
@@ -492,13 +492,7 @@ function TermGrid({
   const { data: students = [] } = useQuery({
     queryKey: ["students", sectionId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("students")
-        .select("*")
-        .eq("section_id", sectionId)
-        .order("last_name");
-      if (error) throw error;
-      return data;
+      return fetchAllRows("students", "*", (q) => q.eq("section_id", sectionId).order("last_name"));
     },
   });
 
@@ -521,13 +515,7 @@ function TermGrid({
     queryKey: ["scores", sectionId, term],
     queryFn: async () => {
       const aids = (assessments as any[]).map((a) => a.id);
-      if (!aids.length) return [];
-      const { data, error } = await supabase
-        .from("student_scores")
-        .select("*")
-        .in("assessment_id", aids);
-      if (error) throw error;
-      return data;
+      return fetchScoresByAssessmentIds(aids, "*");
     },
     enabled: assessments.length > 0,
   });
@@ -664,6 +652,84 @@ function TermGrid({
     [qc, sectionId, term],
   );
 
+  // Fullscreen + fit-to-width state
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fitToWidth, setFitToWidth] = useState(true);
+  const [zoom, setZoom] = useState(100);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const sheetMeasureRef = useRef<HTMLDivElement>(null);
+  const [autoScale, setAutoScale] = useState(1);
+
+  const calcAutoScale = useCallback(() => {
+    if (!isFullscreen || !fitToWidth || !containerRef.current || !sheetMeasureRef.current) return;
+    const containerW = containerRef.current.clientWidth - 24;
+    const sheetW = sheetMeasureRef.current.scrollWidth;
+    if (sheetW > 0 && containerW > 0) {
+      const s = Math.min(1, containerW / sheetW);
+      setAutoScale(s);
+    }
+  }, [isFullscreen, fitToWidth]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    calcAutoScale();
+    const onResize = () => calcAutoScale();
+    window.addEventListener("resize", onResize);
+    // delay for content render
+    const t = setTimeout(calcAutoScale, 100);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      clearTimeout(t);
+    };
+  }, [isFullscreen, fitToWidth, calcAutoScale, students.length, assessments.length]);
+
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isFullscreen]);
+
+  // Try native fullscreen API when toggled
+  const toggleFullscreen = useCallback(async () => {
+    if (!isFullscreen) {
+      setIsFullscreen(true);
+      // optional native fullscreen for extra immersion (best-effort)
+      try {
+        if (containerRef.current && document.fullscreenEnabled) {
+          // defer so container is in DOM as fixed overlay first
+          setTimeout(() => containerRef.current?.requestFullscreen?.().catch(() => {}), 50);
+        }
+      } catch {}
+    } else {
+      setIsFullscreen(false);
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+      } catch {}
+    }
+  }, [isFullscreen]);
+
+  // listen for native fullscreen exit (Esc in native mode)
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement && isFullscreen) {
+        // if native fullscreen exited but overlay still open, keep overlay until user clicks exit
+        // no auto-close to avoid jarring
+      }
+    };
+    document.addEventListener("fullscreenchange", onFsChange);
+    return () => document.removeEventListener("fullscreenchange", onFsChange);
+  }, [isFullscreen]);
+
+  const effectiveScale = fitToWidth ? autoScale : zoom / 100;
+
   return (
     <div className="mt-4 space-y-4">
       <div className="flex items-center gap-2 flex-wrap print:hidden">
@@ -683,32 +749,135 @@ function TermGrid({
             onAdd={(name, hps, notes) => addAssessment.mutate({ category: "ST", name, hps, notes })}
           />
         )}
-        <div className="ml-auto flex items-center gap-2">
-          <span className="text-xs text-muted-foreground">
+        <div className="ml-auto flex items-center gap-2 flex-wrap">
+          <span className="text-xs text-muted-foreground hidden lg:inline">
             Max 5 quizzes • Max 3 performance • Weights: WW {weights.ww * 100}% • PT {weights.pt * 100}% • ST {weights.st === 0 ? "N/A" : `${weights.st * 100}%`}
           </span>
+          <Button size="sm" variant="outline" onClick={toggleFullscreen} title={isFullscreen ? "Exit full screen (Esc)" : "View full screen — fits to width so no left/right scroll"}>
+            {isFullscreen ? <Minimize2 className="h-4 w-4 mr-1" /> : <Maximize2 className="h-4 w-4 mr-1" />}
+            {isFullscreen ? "Exit Full Screen" : "Full Screen"}
+          </Button>
           <Button size="sm" variant="outline" onClick={() => window.print()}>
             <Printer className="h-4 w-4 mr-1" /> Print Class Record
           </Button>
         </div>
       </div>
 
-      <Card className="overflow-hidden p-3 md:p-4 print:border-0 print:shadow-none print:p-0">
-        <ClassRecordSheet
-          section={section}
-          term={term}
-          subjectType={subjectType}
-          students={students as any[]}
-          byCat={byCat}
-          scoreMap={scoreMap}
-          weights={weights}
-          trans={trans}
-          onSaveScore={saveScore}
-          onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
-          onEditAssessment={(aid) => setEditingId(aid)}
-          onOpenDetails={(aid) => setDetailsId(aid)}
-        />
-      </Card>
+      {/* Normal inline card */}
+      {!isFullscreen && (
+        <Card className="overflow-hidden p-3 md:p-4 print:border-0 print:shadow-none print:p-0">
+          <ClassRecordSheet
+            section={section}
+            term={term}
+            subjectType={subjectType}
+            students={students as any[]}
+            byCat={byCat}
+            scoreMap={scoreMap}
+            weights={weights}
+            trans={trans}
+            onSaveScore={saveScore}
+            onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
+            onEditAssessment={(aid) => setEditingId(aid)}
+            onOpenDetails={(aid) => setDetailsId(aid)}
+          />
+        </Card>
+      )}
+
+      {/* Fullscreen overlay */}
+      {isFullscreen && (
+        <div
+          ref={containerRef}
+          className="fixed inset-0 z-50 bg-white flex flex-col print:static print:inset-auto print:z-auto"
+        >
+          <div className="shrink-0 sticky top-0 z-10 bg-white border-b flex flex-wrap items-center gap-2 px-3 py-2 shadow-sm print:hidden">
+            <div className="flex items-center gap-2 min-w-0">
+              <Expand className="h-4 w-4 text-primary shrink-0" />
+              <span className="font-semibold text-sm truncate">
+                {String(section.grade_level ?? "")} - {String(section.section_name ?? "")} • Term {term} — Full Screen
+              </span>
+              <span className="hidden sm:inline text-xs text-muted-foreground">editable — no left/right scroll when “Fit to width” is on</span>
+            </div>
+            <div className="ml-auto flex items-center gap-2 flex-wrap">
+              <label className="flex items-center gap-1.5 text-xs cursor-pointer select-none border rounded px-2 py-1 bg-muted/30">
+                <input
+                  type="checkbox"
+                  checked={fitToWidth}
+                  onChange={(e) => setFitToWidth(e.target.checked)}
+                  className="rounded"
+                />
+                Fit to width
+              </label>
+              {!fitToWidth ? (
+                <div className="flex items-center gap-1 border rounded px-2 py-1 bg-muted/30">
+                  <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setZoom((z) => Math.max(40, z - 10))} title="Zoom out">
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  </Button>
+                  <span className="text-xs font-mono w-10 text-center">{zoom}%</span>
+                  <Button size="icon" variant="ghost" className="h-6 w-6" onClick={() => setZoom((z) => Math.min(200, z + 10))} title="Zoom in">
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  </Button>
+                  <input
+                    type="range"
+                    min={40}
+                    max={200}
+                    step={5}
+                    value={zoom}
+                    onChange={(e) => setZoom(Number(e.target.value))}
+                    className="w-20 hidden sm:block"
+                  />
+                </div>
+              ) : (
+                <div className="flex items-center gap-1 text-xs text-muted-foreground border rounded px-2 py-1 bg-muted/30">
+                  <span className="font-mono">{Math.round(autoScale * 100)}%</span>
+                  <span className="hidden sm:inline">auto-fit</span>
+                  <Button size="sm" variant="ghost" className="h-6 px-2 ml-1" onClick={calcAutoScale}>
+                    Recalc
+                  </Button>
+                </div>
+              )}
+              <Button size="sm" onClick={toggleFullscreen} className="gap-1">
+                <Minimize2 className="h-4 w-4" /> Exit (Esc)
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-auto bg-muted/20 p-2 md:p-4">
+            <div className="bg-white shadow-sm border mx-auto" style={{ width: fitToWidth ? "100%" : "max-content", minWidth: fitToWidth ? undefined : "100%" }}>
+              <div
+                ref={sheetMeasureRef}
+                style={
+                  effectiveScale !== 1
+                    ? {
+                        transform: `scale(${effectiveScale})`,
+                        transformOrigin: "top left",
+                        width: `${100 / effectiveScale}%`,
+                      }
+                    : undefined
+                }
+                className="p-3 md:p-4"
+              >
+                <ClassRecordSheet
+                  section={section}
+                  term={term}
+                  subjectType={subjectType}
+                  students={students as any[]}
+                  byCat={byCat}
+                  scoreMap={scoreMap}
+                  weights={weights}
+                  trans={trans}
+                  onSaveScore={saveScore}
+                  onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
+                  onEditAssessment={(aid) => setEditingId(aid)}
+                  onOpenDetails={(aid) => setDetailsId(aid)}
+                />
+              </div>
+            </div>
+            <div className="text-center text-[11px] text-muted-foreground mt-3 print:hidden">
+              Tip: Press <kbd className="px-1 py-0.5 border rounded bg-white text-[10px]">Esc</kbd> to exit full screen. Scores are still editable here.
+            </div>
+          </div>
+        </div>
+      )}
 
       <EditAssessmentDialog
         assessment={editingAssessment}
@@ -1060,18 +1229,14 @@ function SummaryTab({ sectionId, subjectType }: { sectionId: string; subjectType
   const { data: students = [] } = useQuery({
     queryKey: ["students", sectionId],
     queryFn: async () => {
-      const { data, error } = await supabase.from("students").select("*").eq("section_id", sectionId).order("last_name");
-      if (error) throw error;
-      return data;
+      return fetchAllRows("students", "*", (q) => q.eq("section_id", sectionId).order("last_name"));
     },
   });
 
   const { data: assessments = [] } = useQuery({
     queryKey: ["assessments-all", sectionId],
     queryFn: async () => {
-      const { data, error } = await supabase.from("assessments").select("*").eq("section_id", sectionId);
-      if (error) throw error;
-      return data as Assessment[] & Record<string, any>[];
+      return fetchAllRows<any>("assessments", "*", (q) => q.eq("section_id", sectionId)) as Promise<Assessment[] & Record<string, any>[]>;
     },
   });
 
@@ -1079,10 +1244,7 @@ function SummaryTab({ sectionId, subjectType }: { sectionId: string; subjectType
     queryKey: ["scores-all", sectionId],
     queryFn: async () => {
       const aids = (assessments as any[]).map((a) => a.id);
-      if (!aids.length) return [];
-      const { data, error } = await supabase.from("student_scores").select("*").in("assessment_id", aids);
-      if (error) throw error;
-      return data;
+      return fetchScoresByAssessmentIds(aids, "*");
     },
     enabled: assessments.length > 0,
   });
@@ -1180,9 +1342,7 @@ function ScoreCheckerTab({ sectionId, subjectType }: { sectionId: string; subjec
   const { data: students = [] } = useQuery({
     queryKey: ["students", sectionId],
     queryFn: async () => {
-      const { data, error } = await supabase.from("students").select("*").eq("section_id", sectionId).order("last_name");
-      if (error) throw error;
-      return data;
+      return fetchAllRows("students", "*", (q) => q.eq("section_id", sectionId).order("last_name"));
     },
   });
 
