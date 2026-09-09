@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Dialog,
@@ -2262,6 +2263,7 @@ function ConsiderationPointsDialog({
   const [addPointsStr, setAddPointsStr] = useState<string>("1");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
+  const [bypassTotal, setBypassTotal] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const ordered = getOrderedAssessments(byCat);
@@ -2272,7 +2274,7 @@ function ConsiderationPointsDialog({
   useEffect(() => {
     if (open && !selectedAid && wwptOrdered.length) setSelectedAid(wwptOrdered[0].id);
   }, [open, wwptOrdered, selectedAid]);
-  useEffect(() => { if (!open) { setSelectedIds(new Set()); setAddPointsStr("1"); setSearch(""); } }, [open]);
+  useEffect(() => { if (!open) { setSelectedIds(new Set()); setAddPointsStr("1"); setSearch(""); setBypassTotal(false); } }, [open]);
 
   const selectedAss = wwptOrdered.find((a) => a.id === selectedAid) ?? null;
   const maxForSelected = selectedAss ? assessmentMax(selectedAss) : 0;
@@ -2310,7 +2312,7 @@ function ConsiderationPointsDialog({
 
   const preview = useMemo(() => {
     if (!selectedAss) return [];
-    const rows: Array<{ stu: any; curSum: number | null; curDisplay: string; newSum: number | null; capped: boolean; error: string }> = [];
+    const rows: Array<{ stu: any; curSum: number | null; curDisplay: string; newSum: number | null; capped: boolean; bypassed: boolean; error: string }> = [];
     for (const stu of sorted) {
       const isSel = selectedIds.has(stu.id);
       if (!isSel) continue;
@@ -2318,18 +2320,20 @@ function ConsiderationPointsDialog({
       const curSum = partScoreSum(rec as any);
       const curDisplay = curSum == null ? "—" : String(Math.round(curSum));
       if (!addPointsValid) {
-        rows.push({ stu, curSum, curDisplay, newSum: null, capped: false, error: "Enter valid points >0" });
+        rows.push({ stu, curSum, curDisplay, newSum: null, capped: false, bypassed: false, error: "Enter valid points >0" });
         continue;
       }
       const cur = curSum ?? 0;
       let newSum = cur + addPoints;
       let capped = false;
-      if (newSum > maxForSelected) { newSum = maxForSelected; capped = true; }
+      let bypassed = false;
+      if (!bypassTotal && newSum > maxForSelected) { newSum = maxForSelected; capped = true; }
+      else if (bypassTotal && newSum > maxForSelected) { bypassed = true; }
       if (newSum < 0) newSum = 0;
-      rows.push({ stu, curSum, curDisplay, newSum, capped, error: "" });
+      rows.push({ stu, curSum, curDisplay, newSum, capped, bypassed, error: "" });
     }
     return rows;
-  }, [sorted, selectedIds, scoreMap, selectedAid, selectedAss, maxForSelected, addPoints, addPointsValid]);
+  }, [sorted, selectedIds, scoreMap, selectedAid, selectedAss, maxForSelected, addPoints, addPointsValid, bypassTotal]);
 
   const hasPreviewError = preview.some((r) => r.error);
   const canApply = selectedAss && selectedIds.size > 0 && addPointsValid && !hasPreviewError;
@@ -2339,12 +2343,15 @@ function ConsiderationPointsDialog({
     if (selectedIds.size === 0) { toast.error("Select at least one student"); return; }
     if (!addPointsValid) { toast.error("Enter valid additional points (e.g. 1, 2, 5)"); return; }
     // Confirm
-    const example = preview.slice(0, 2).map((r) => `${r.stu.last_name}: ${r.curDisplay} → ${r.newSum}${r.capped ? " (capped at max)" : ""}`).join("\n");
+    const example = preview.slice(0, 2).map((r) => `${r.stu.last_name}: ${r.curDisplay} → ${r.newSum}${r.capped ? " (capped at max)" : r.bypassed ? " (bypass total)" : ""}`).join("\n");
     const ok = confirm(
-      `Add ${addPoints} point(s) to ${selectedIds.size} student(s) in "${selectedAss.name}" (${selectedAss.category} /${maxForSelected})?\n` +
-        `This will INCREASE current scores by ${addPoints} (capped at max ${maxForSelected}) and updates Term ${term} + Summary instantly.\n` +
-        (isMultiPart ? `Multi-part: points distribute across Parts sequentially (existing data kept).\n` : ``) +
-        `Example:\n${example}\n\nContinue? No data will be deleted, only increased (up to max).`,
+      `Add ${addPoints} point(s) to ${selectedIds.size} student(s) in "${selectedAss.name}" (${selectedAss.category} /${maxForSelected})${bypassTotal ? " [BYPASS TOTAL]" : ""}?\n` +
+        (bypassTotal
+          ? `Bypass enabled: scores CAN exceed max ${maxForSelected} (e.g. 10 + 2 → 12). ` 
+          : `This will INCREASE current scores by ${addPoints} (capped at max ${maxForSelected}) `) +
+        `and updates Term ${term} + Summary instantly.\n` +
+        (isMultiPart ? `Multi-part: points distribute across Parts sequentially${bypassTotal ? " (last part may exceed its max to allow bypass)" : " (existing data kept)"}.\n` : ``) +
+        `Example:\n${example}\n\nContinue? No data will be deleted, only increased${bypassTotal ? " (beyond max when bypassed)" : " (up to max)"}.`,
     );
     if (!ok) return;
     const { data: u } = await supabase.auth.getUser();
@@ -2358,21 +2365,21 @@ function ConsiderationPointsDialog({
         const curSum = partScoreSum(rec as any);
         const cur = curSum ?? 0;
         let newTotal = cur + addPoints;
-        if (newTotal > maxForSelected) newTotal = maxForSelected;
+        if (!bypassTotal && newTotal > maxForSelected) newTotal = maxForSelected;
         // Distribute newTotal across parts sequentially, preserving existing distribution as much as possible
         // but ensuring sum == newTotal. For single-part it's just newTotal.
         if (!isMultiPart) {
           payloads.push({ teacher_id: u.user.id, student_id: stu.id, assessment_id: selectedAid, part: 1, score: newTotal });
         } else {
-          // Fill parts in order up to partMaxes
+          // Fill parts in order up to partMaxes. When bypassTotal is true, overflow is allowed on last part.
           let remaining = newTotal;
           for (let p = 0; p < partMaxesForSelected.length; p++) {
             const part = p + 1;
             const maxP = partMaxesForSelected[p];
-            const curP = (rec as any)?.[part] ?? 0;
+            const isLast = p === partMaxesForSelected.length - 1;
             // For already-scored students, we keep existing part values and add remainder greedily.
             // Simpler: distribute remaining greedily up to maxP.
-            const newP = Math.min(maxP, remaining);
+            const newP = bypassTotal && isLast ? remaining : Math.min(maxP, remaining);
             payloads.push({ teacher_id: u.user.id, student_id: stu.id, assessment_id: selectedAid, part, score: newP });
             remaining -= newP;
             if (remaining <= 1e-9) {
@@ -2393,7 +2400,7 @@ function ConsiderationPointsDialog({
         const { error } = await supabase.from("student_scores").upsert(payloads.slice(i, i + 50), { onConflict: "student_id,assessment_id,part" });
         if (error) throw error;
       }
-      toast.success(`Added ${addPoints} point(s) to ${selectedIds.size} student(s) in ${selectedAss.name} — Term ${term} & Summary updated`);
+      toast.success(`Added ${addPoints} point(s) to ${selectedIds.size} student(s) in ${selectedAss.name}${bypassTotal ? " (bypass total)" : ""} — Term ${term} & Summary updated`);
       qc.invalidateQueries({ queryKey: ["scores", sectionId, term] });
       qc.invalidateQueries({ queryKey: ["scores-all", sectionId] });
       qc.invalidateQueries({ queryKey: ["transmutation"] });
@@ -2451,9 +2458,22 @@ function ConsiderationPointsDialog({
         </Field>
 
         <Field label="Points to add (consideration)">
-          <Input type="number" inputMode="decimal" min={0} step="0.5" value={addPointsStr} onChange={(e) => setAddPointsStr(e.target.value)} placeholder="e.g. 2" className="max-w-[140px]" />
+          <div className="flex items-center gap-3 flex-wrap">
+            <Input type="number" inputMode="decimal" min={0} step="0.5" value={addPointsStr} onChange={(e) => setAddPointsStr(e.target.value)} placeholder="e.g. 2" className="max-w-[140px]" />
+            <label className={`flex items-center gap-2 border rounded-md px-3 py-1.5 cursor-pointer select-none text-xs font-medium ${bypassTotal ? "bg-amber-100 border-amber-400 text-amber-900" : "bg-muted/30"}`}>
+              <Switch checked={bypassTotal} onCheckedChange={setBypassTotal} />
+              <span>Bypass total</span>
+            </label>
+          </div>
           {!addPointsValid && addPointsStr && <div className="text-xs text-red-600">Enter a number &gt; 0</div>}
-          {selectedAss && addPointsValid && <div className="text-xs text-muted-foreground">Example: 12 → {Math.min(12 + addPoints, maxForSelected)}{addPoints + 12 > maxForSelected ? ` (capped at ${maxForSelected})` : ""}</div>}
+          {selectedAss && addPointsValid && (
+            <div className="text-xs text-muted-foreground">
+              Example: 12 → {bypassTotal ? 12 + addPoints : Math.min(12 + addPoints, maxForSelected)}{!bypassTotal && addPoints + 12 > maxForSelected ? ` (capped at ${maxForSelected})` : bypassTotal && 12 + addPoints > maxForSelected ? ` (bypass: exceeds max ${maxForSelected})` : ""}
+              {bypassTotal && <span className="ml-2 text-amber-700 font-semibold">Bypass ON — can exceed {maxForSelected} (e.g. 10 + 2 → 12)</span>}
+            </div>
+          )}
+          {!bypassTotal && <div className="text-[11px] text-muted-foreground">Toggle ON to allow scores beyond max (only via Add Points).</div>}
+          {bypassTotal && <div className="text-[11px] text-amber-700 font-medium">Bypass total enabled — other scoring (manual, paste) remains capped. Only Add Points will exceed max.</div>}
         </Field>
 
         <Field label={`Select students (${selectedIds.size} selected)`}>
@@ -2496,14 +2516,14 @@ function ConsiderationPointsDialog({
                       <td className="px-2 py-1 font-medium">{r.stu.last_name}, {r.stu.first_name}</td>
                       <td className="px-2 py-1 text-center font-mono">{r.curDisplay}</td>
                       <td className="px-2 py-1 text-center font-mono text-amber-700">+{addPoints}</td>
-                      <td className={`px-2 py-1 text-center font-mono font-semibold ${r.capped ? "bg-amber-100 text-amber-800" : "bg-emerald-50 text-emerald-700"}`}>{r.newSum ?? "—"}{r.capped ? " (cap)" : ""}</td>
+                      <td className={`px-2 py-1 text-center font-mono font-semibold ${r.capped ? "bg-amber-100 text-amber-800" : r.bypassed ? "bg-orange-100 text-orange-800 border border-orange-300" : "bg-emerald-50 text-emerald-700"}`}>{r.newSum ?? "—"}{r.capped ? " (cap)" : r.bypassed ? " (bypass)" : ""}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <div className="px-2 py-1.5 text-xs bg-amber-50 text-amber-800 border-t border-amber-200">
-              {hasPreviewError ? <span className="text-red-600 font-medium">Fix points value</span> : <span>✓ Will add {addPoints} to each selected — capped at max {maxForSelected}. Summary & Term {term} will update.</span>}
+            <div className={`px-2 py-1.5 text-xs border-t ${bypassTotal ? "bg-orange-50 text-orange-800 border-orange-200" : "bg-amber-50 text-amber-800 border-amber-200"}`}>
+              {hasPreviewError ? <span className="text-red-600 font-medium">Fix points value</span> : bypassTotal ? <span>✓ Will add {addPoints} to each selected — <b>bypass ON</b>: can exceed max {maxForSelected} (e.g. 10+2→12). Summary & Term {term} will update.</span> : <span>✓ Will add {addPoints} to each selected — capped at max {maxForSelected}. Summary & Term {term} will update.</span>}
             </div>
           </div>
         )}
