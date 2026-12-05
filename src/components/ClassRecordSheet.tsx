@@ -3,12 +3,10 @@ import { toast } from "sonner";
 import {
   assessmentColumnLabel,
   assessmentMax,
-  computeAssessmentMps,
   computeSTBreakdown,
   computeTerm,
   extraMaxes,
   getSTSubWeights,
-  getTermExamAssessment,
   partScoreSum,
   SUBJECT_TYPES,
   TERM_LABELS,
@@ -170,14 +168,6 @@ export function ClassRecordSheet({
 
   const males = students.filter((s) => (s.sex ?? "M").toUpperCase() === "M");
   const females = students.filter((s) => (s.sex ?? "").toUpperCase() === "F");
-
-  // Term Exam MPS: TE is always the last ST column.
-  const termExam = getTermExamAssessment(byCat.ST);
-  const teMps = computeAssessmentMps(
-    scoreMap as Record<string, Record<string, PartScore>>,
-    termExam,
-    students.map((s) => s.id),
-  );
 
   const subjectTypeLabel =
     SUBJECT_TYPES.find((t) => t.value === subjectType)?.label ?? subjectType;
@@ -739,54 +729,6 @@ export function ClassRecordSheet({
               </tr>
             )}
             {females.map((stu, i) => renderStudentRow(stu, i))}
-            {termExam && (
-              <>
-                <tr>
-                  <td colSpan={totalCols} className={`${cell} bg-[#d9d9d9] font-bold uppercase tracking-wide py-1`}>
-                    Term Exam MPS — {termExam.name} (HPS {teMps.hps})
-                  </td>
-                </tr>
-                {(
-                  [
-                    ["Total Raw Score", teMps.hasData ? String(Math.round(teMps.totalRaw)) : "—"],
-                    ["Mean Score (Total ÷ Takers)", teMps.hasData ? teMps.mean.toFixed(2) : "—"],
-                    ["MPS % (Mean ÷ HPS × 100)", teMps.hasData ? `${teMps.mps.toFixed(2)}%` : "—"],
-                    ["No. of Takers / Enrolled", `${teMps.takers} / ${teMps.enrolled}`],
-                  ] as [string, string][]
-                ).map(([label, value]) => (
-                  <tr key={label}>
-                    <td colSpan={2} className={`${cell} uppercase font-semibold bg-[#f5f5f5]`}>
-                      {label}
-                    </td>
-                    {activeCats.map((cat) => (
-                      <Fragment key={`${label}-${cat}`}>
-                        {byCat[cat].map((a) => (
-                          <td key={a.id} className={`${numCell} font-bold bg-yellow-50 print:bg-transparent`}>
-                            {a.id === termExam.id ? value : ""}
-                          </td>
-                        ))}
-                        {cat === "ST" ? (
-                          <>
-                            {byCat[cat].map((_, i) => (
-                              <td key={`mps-ws-${i}`} className={`${cell} bg-[#f5f5f5]`} />
-                            ))}
-                            <td className={`${cell} bg-[#f5f5f5]`} />
-                            <td className={`${cell} bg-[#f5f5f5]`} />
-                          </>
-                        ) : (
-                          <>
-                            <td className={`${cell} bg-[#f5f5f5]`} />
-                            <td className={`${cell} bg-[#f5f5f5]`} />
-                            <td className={`${cell} bg-[#f5f5f5]`} />
-                          </>
-                        )}
-                      </Fragment>
-                    ))}
-                    <td colSpan={2} className={`${cell} bg-[#f5f5f5]`} />
-                  </tr>
-                ))}
-              </>
-            )}
             {!students.length && (
               <tr>
                 <td
@@ -800,21 +742,6 @@ export function ClassRecordSheet({
           </tbody>
         </table>
       </div>
-
-      {termExam && (
-        <div className="mt-2 border border-black px-2 py-1.5 text-[10px] leading-snug">
-          <span className="font-bold uppercase">Term Exam MPS Computation ({termExam.name}): </span>
-          {teMps.hasData ? (
-            <span>
-              Total {Math.round(teMps.totalRaw)} ÷ Takers {teMps.takers} = Mean {teMps.mean.toFixed(2)} ÷ HPS {teMps.hps} × 100 ={" "}
-              <span className="font-bold">{teMps.mps.toFixed(2)}%</span>
-              <span className="text-muted-foreground"> (Enrolled: {teMps.enrolled}; blank/absent excluded)</span>
-            </span>
-          ) : (
-            <span className="italic text-muted-foreground">No term exam scores entered yet.</span>
-          )}
-        </div>
-      )}
 
       {/* Signature footer - Prepared by (left) / Checked by (right) — utilizes bottom space, stays side-by-side in print */}
       <div className="term-footer mt-10 flex flex-col sm:flex-row justify-between gap-8 px-2 sm:px-6 print:mt-3 print:gap-6 print:flex-row print:justify-between print:px-2 print:pb-0">
