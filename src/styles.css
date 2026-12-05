@@ -159,9 +159,116 @@
 }
 
 @media print {
+  /* Default: no forced size — let per-sheet named pages decide.
+     This prevents the global landscape from overriding the Summary's portrait
+     in Chrome/Edge which ignore named-page cascading when a global size is set. */
   @page {
-    size: landscape;
     margin: 0.4cm;
+  }
+
+  @page term-landscape {
+    size: landscape;
+    margin: 0.15cm 0.4cm 0.4cm 0.4cm;
+  }
+
+  /* Summary of Grades prints on long bond (8.5 x 13 in) portrait.
+     Named page + `page:` binding keeps it separate from the
+     landscape term sheets — no cascade conflict.
+     Use margin:0 + inner padding to hide Chrome's default header/footer
+     ("9/8/26, 2:21 PM SSHS E-Class Record System"). */
+  @page folio-portrait {
+    size: 8.5in 13in portrait;
+    margin: 0;
+  }
+
+  #class-record-sheet {
+    page: term-landscape;
+  }
+
+  #summary-of-grades {
+    page: folio-portrait;
+    width: 100%;
+    padding: 0.08in 0.35in 0.28in;
+    box-sizing: border-box;
+  }
+
+  /* JS fallback for browsers that ignore named pages (Chrome):
+     Before print we add html.print-summary or html.print-term */
+  html.print-summary @page {
+    size: 8.5in 13in portrait !important;
+    margin: 0 !important;
+  }
+  html.print-summary #summary-of-grades {
+    padding: 0.08in 0.35in 0.28in !important;
+  }
+  html.print-term @page {
+    size: landscape !important;
+    margin: 0.15cm 0.4cm 0.4cm 0.4cm !important;
+  }
+
+  /* Compact Summary to fit 1 folio page (8.5×13 long) when possible.
+     No data removed — just tighter spacing/scale. Overflows naturally to 2nd page if needed. */
+  html.print-summary #summary-of-grades {
+    zoom: 0.93;
+    display: flex;
+    flex-direction: column;
+    min-height: calc(13in - 0.36in);
+  }
+  html.print-summary #summary-of-grades table {
+    page-break-inside: auto;
+  }
+  html.print-summary #summary-of-grades tr {
+    page-break-inside: avoid;
+    page-break-after: auto;
+  }
+  html.print-summary #summary-of-grades thead {
+    display: table-header-group;
+  }
+  html.print-summary #summary-of-grades .mt-3 {
+    margin-top: 0.08in !important;
+  }
+  html.print-summary #summary-of-grades .summary-footer {
+    margin-top: auto !important;
+    padding-top: 0.12in !important;
+  }
+
+  /* Term sheets (landscape) — also utilize bottom space, keep Prepared/Checked side-by-side and pushed down */
+  html.print-term #class-record-sheet {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(8.5in - 0.32in);
+  }
+  html.print-term #class-record-sheet .term-footer {
+    margin-top: auto !important;
+    padding-top: 0.12in !important;
+  }
+  /* Term header must look identical on screen and paper:
+     6 equal columns, full grid lines, never wrap to 2-col, never split across pages. */
+  html.print-term #class-record-sheet .eclass-meta-table {
+    table-layout: fixed !important;
+    width: 100% !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  html.print-term #class-record-sheet .eclass-meta-table td {
+    width: 16.666% !important;
+    overflow-wrap: anywhere !important;
+  }
+  /* Top REGION/DIVISION/SCHOOL block: auto layout so long school names wrap
+     instead of overlapping adjacent cells. */
+  html.print-term #class-record-sheet .eclass-meta-top {
+    table-layout: auto !important;
+    width: 100% !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  html.print-term #class-record-sheet .eclass-meta-top td {
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+    white-space: normal !important;
+  }
+  html.print-term #class-record-sheet .mt-10 {
+    margin-top: 0.12in !important;
   }
 
   body {

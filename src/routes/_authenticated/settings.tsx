@@ -4,6 +4,8 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Trash2, AlertTriangle, Download, Upload, Database } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/supabase-pagination";
+import { selectEffectiveTransmutationTable } from "@/lib/grading";
 import { verifyCurrentUserPin } from "@/lib/auth-pin";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -29,23 +31,23 @@ function SettingsPage() {
       const { data: u } = await supabase.auth.getUser();
       if (!u.user) throw new Error("Not signed in");
       const [sections, students, assessments, scores, transmutation, profileRow] = await Promise.all([
-        supabase.from("sections").select("*"),
-        supabase.from("students").select("*"),
-        supabase.from("assessments").select("*"),
-        supabase.from("student_scores").select("*"),
-        supabase.from("transmutation_table").select("*").eq("teacher_id", u.user.id),
+        fetchAllRows<any>("sections", "*"),
+        fetchAllRows<any>("students", "*"),
+        fetchAllRows<any>("assessments", "*"),
+        fetchAllRows<any>("student_scores", "*"),
+        fetchAllRows<any>("transmutation_table", "*", (q) => q.eq("teacher_id", u.user.id)),
         supabase.from("profiles").select("*").eq("id", u.user.id).single(),
       ]);
       const backup = {
         version: 1,
         exportedAt: new Date().toISOString(),
         userId: u.user.id,
-        profile: profileRow.data,
-        sections: sections.data ?? [],
-        students: students.data ?? [],
-        assessments: assessments.data ?? [],
-        student_scores: scores.data ?? [],
-        transmutation_table: transmutation.data ?? [],
+        profile: (profileRow as any).data,
+        sections: (sections as any[]) ?? [],
+        students: (students as any[]) ?? [],
+        assessments: (assessments as any[]) ?? [],
+        student_scores: (scores as any[]) ?? [],
+        transmutation_table: (transmutation as any[]) ?? [],
       };
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -139,8 +141,55 @@ function SettingsPage() {
         }
       }
 
+      // Additive-only restore of the teacher's transmutation table.
+      // Never deletes/updates existing rows — existing data remains permanent.
+      let transRestored = 0;
+      try {
+        const backupTrans = Array.isArray((data as any).transmutation_table)
+          ? ((data as any).transmutation_table as any[])
+          : [];
+        if (backupTrans.length) {
+          const { data: existing } = await supabase
+            .from("transmutation_table")
+            .select("min_initial,max_initial,transmuted")
+            .eq("teacher_id", uid);
+          const seen = new Set(
+            ((existing ?? []) as any[]).map((r) => {
+              const lo = Number(r.min_initial);
+              const hi = Number(r.max_initial);
+              const t = Math.round(Number(r.transmuted));
+              return `${lo}|${hi}|${t}`;
+            }),
+          );
+          const toInsert: any[] = [];
+          for (const r of backupTrans) {
+            const lo = Number(r.min_initial);
+            const hi = Number(r.max_initial);
+            const t = Math.round(Number(r.transmuted));
+            if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isFinite(t)) continue;
+            const key = `${Math.min(lo, hi)}|${Math.max(lo, hi)}|${t}`;
+            if (seen.has(key)) continue; // already present — keep existing, skip duplicate
+            seen.add(key);
+            toInsert.push({
+              teacher_id: uid,
+              min_initial: Math.min(lo, hi),
+              max_initial: Math.max(lo, hi),
+              transmuted: t,
+            });
+          }
+          for (const part of chunk(toInsert)) {
+            const { error } = await supabase.from("transmutation_table").insert(part);
+            if (error) throw error;
+          }
+          transRestored = toInsert.length;
+        }
+      } catch (transErr: any) {
+        // Scores/sections above are already saved; only warn about transmutation.
+        toast.error(`Data restored, but transmutation restore skipped: ${transErr.message ?? transErr}`);
+      }
+
       await queryClient.invalidateQueries();
-      toast.success(`Imported ${sectionsIn.length} sections, ${studentsIn.length} students, ${assessmentsIn.length} assessments, ${scoresIn.length} scores`);
+      toast.success(`Imported ${sectionsIn.length} sections, ${studentsIn.length} students, ${assessmentsIn.length} assessments, ${scoresIn.length} scores${transRestored ? `, ${transRestored} transmutation rows` : ""}`);
     } catch (e: any) {
       toast.error(e.message ?? "Import failed");
     } finally {
@@ -160,11 +209,13 @@ function SettingsPage() {
   const { data: trans = [] } = useQuery({
     queryKey: ["transmutation"],
     queryFn: async () => {
+      const { data: u } = await supabase.auth.getUser();
       const { data } = await supabase
         .from("transmutation_table")
-        .select("min_initial,max_initial,transmuted")
+        .select("min_initial,max_initial,transmuted,teacher_id")
         .order("max_initial", { ascending: false });
-      return data ?? [];
+      // Show exactly what the grading engine uses (own customs win over globals).
+      return selectEffectiveTransmutationTable((data ?? []) as any[], u.user?.id ?? null);
     },
   });
 
@@ -245,7 +296,7 @@ function SettingsPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><Database className="h-5 w-5" /> Backup & Restore</CardTitle>
           <CardDescription>
-            Export all your sections, students, assessments and scores to a JSON file. Import a backup later to restore your data on any device.
+            Export all your sections, students, assessments, scores and transmutation table to a JSON file. Import a backup later to restore your data on any device. Import only adds — existing data is never wiped.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-wrap gap-3">
@@ -263,7 +314,7 @@ function SettingsPage() {
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (!f) return;
-              if (confirm("Import will ADD the backup's sections, students, assessments and scores to your current account. Continue?")) {
+              if (confirm("Import will ADD the backup's sections, students, assessments, scores and transmutation rows to your current account. Nothing will be deleted. Continue?")) {
                 handleImportFile(f);
               } else if (fileRef.current) {
                 fileRef.current.value = "";

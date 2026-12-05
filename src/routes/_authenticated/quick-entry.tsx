@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/supabase-pagination";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -47,12 +48,7 @@ function QuickEntry() {
   const { data: sections = [] } = useQuery({
     queryKey: ["sections"],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("sections")
-        .select("id, grade_level, section_name, subject_name")
-        .order("section_name");
-      if (error) throw error;
-      return data;
+      return fetchAllRows("sections", "id, grade_level, section_name, subject_name", (q) => q.order("section_name"));
     },
   });
 
@@ -83,13 +79,7 @@ function QuickEntry() {
   const { data: students = [] } = useQuery({
     queryKey: ["students", sectionId],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("students")
-        .select("id, last_name, first_name, sex")
-        .eq("section_id", sectionId)
-        .order("last_name");
-      if (error) throw error;
-      return data;
+      return fetchAllRows("students", "id, last_name, first_name, sex", (q) => q.eq("section_id", sectionId).order("last_name"));
     },
     enabled: !!sectionId,
   });
@@ -109,12 +99,7 @@ function QuickEntry() {
     queryKey: ["scores-quick", assessmentId],
     queryFn: async () => {
       if (!assessmentId) return [];
-      const { data, error } = await supabase
-        .from("student_scores")
-        .select("student_id, score, part")
-        .eq("assessment_id", assessmentId);
-      if (error) throw error;
-      return data;
+      return fetchAllRows("student_scores", "student_id, score, part", (q) => q.eq("assessment_id", assessmentId));
     },
     enabled: !!assessmentId,
   });

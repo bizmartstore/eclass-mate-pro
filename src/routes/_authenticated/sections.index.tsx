@@ -4,6 +4,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Plus, Pencil, Trash2, ChevronRight } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/supabase-pagination";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -67,12 +68,7 @@ function SectionsPage() {
   const { data: sections = [] } = useQuery({
     queryKey: ["sections"],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("sections")
-        .select("*")
-        .order("created_at", { ascending: false });
-      if (error) throw error;
-      return data;
+      return fetchAllRows("sections", "*", (q) => q.order("created_at", { ascending: false }));
     },
   });
 

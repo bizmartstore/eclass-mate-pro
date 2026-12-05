@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
+import { fetchAllRows } from "@/lib/supabase-pagination";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Users, BookOpen, GraduationCap, CheckCircle2 } from "lucide-react";
 
@@ -12,17 +13,17 @@ function Dashboard() {
   const { data: stats } = useQuery({
     queryKey: ["dashboard"],
     queryFn: async () => {
-      const [sections, students, scores, assessments] = await Promise.all([
+      const [sections, students, scoresData, assessmentsData] = await Promise.all([
         supabase.from("sections").select("id", { count: "exact", head: true }),
         supabase.from("students").select("id", { count: "exact", head: true }),
-        supabase.from("student_scores").select("score, assessment_id, student_id"),
-        supabase.from("assessments").select("id, term, section_id"),
+        fetchAllRows<any>("student_scores", "score, assessment_id, student_id"),
+        fetchAllRows<any>("assessments", "id, term, section_id"),
       ]);
       const completion = [1, 2, 3].map((term) => {
-        const termAssess = (assessments.data ?? []).filter((a) => a.term === term);
-        const aids = new Set(termAssess.map((a) => a.id));
-        const filled = (scores.data ?? []).filter(
-          (s) => aids.has(s.assessment_id) && s.score !== null,
+        const termAssess = (assessmentsData ?? []).filter((a: any) => a.term === term);
+        const aids = new Set(termAssess.map((a: any) => a.id));
+        const filled = (scoresData ?? []).filter(
+          (s: any) => aids.has(s.assessment_id) && s.score !== null,
         ).length;
         const totalNeeded = termAssess.length * (students.count ?? 0);
         return totalNeeded > 0 ? Math.round((filled / totalNeeded) * 100) : 0;

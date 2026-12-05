@@ -3,10 +3,11 @@ import { toast } from "sonner";
 import {
   assessmentColumnLabel,
   assessmentMax,
+  computeSTBreakdown,
   computeTerm,
   extraMaxes,
+  getSTSubWeights,
   partScoreSum,
-  shortLetterGrade,
   SUBJECT_TYPES,
   TERM_LABELS,
   type Assessment,
@@ -153,13 +154,34 @@ export function ClassRecordSheet({
 
   const preparedBy = String((section as any).prepared_by ?? (section as any).teacher_name ?? "").trim();
   const checkedBy = String((section as any).checked_by ?? (section as any).adviser ?? "").trim();
-  const preparedByPos = String((section as any).prepared_by_position ?? "Subject Teacher").trim() || "Subject Teacher";
-  const checkedByPos = String((section as any).checked_by_position ?? "Master Teacher II").trim() || "Master Teacher II";
+  const getLocalPos = (key: string, fallback: string) => {
+    const v = (section as any)[key];
+    if (v) return String(v).trim() || fallback;
+    try {
+      if (typeof window !== "undefined") {
+        const ls = localStorage.getItem(`eclass_${key}_${(section as any).id}`);
+        if (ls) return ls.trim() || fallback;
+      }
+    } catch {}
+    return fallback;
+  };
+  const preparedByPos = getLocalPos("prepared_by_position", "Subject Teacher");
+  const checkedByPos = getLocalPos("checked_by_position", "Master Teacher II");
 
+  // ST now shows: [ST1,ST2,TE] + [WS ST1, WS ST2, WS TE] + PS + WS  (no separate Total)
+  // WW/PT keep: [scores] + Total + PS + WS
+  // Finals: Initial Grade + Term Grade (transmuted) — Letter Grade hidden per term
   const totalCols =
     2 +
-    activeCats.reduce((acc, c) => acc + byCat[c].length + 3, 0) +
-    3;
+    activeCats.reduce((acc, c) => {
+      if (c === "ST") {
+        const n = byCat[c].length;
+        // assessment cols + WS breakdown cols (n) + PS + WS
+        return acc + n + n + 2;
+      }
+      return acc + byCat[c].length + 3;
+    }, 0) +
+    2;
 
   const [focusedId, setFocusedId] = useState<string | null>(null);
 
@@ -181,7 +203,49 @@ export function ClassRecordSheet({
           {formatStudentName(stu)}
         </td>
         {activeCats.map((cat) => {
-          const catKey = cat.toLowerCase() as "ww" | "pt" | "st";
+          if (cat === "ST") {
+            const result = r.st;
+            const breakdown = r.stBreakdown;
+            return (
+              <Fragment key={cat}>
+                {byCat[cat].map((a) => {
+                  const rec: PartScore = sScores[a.id] ?? {};
+                  const hasExtras = extraMaxes(a).length > 0;
+                  const sum = partScoreSum(rec);
+                  return (
+                    <td key={a.id} className={numCell + " p-0"}>
+                      <CombinedScoreInput
+                        initial={sum}
+                        max={assessmentMax(a)}
+                        readOnly={hasExtras}
+                        onSave={(v) => onSaveScore(stu.id, a.id, v, 1)}
+                        onFocus={() => setFocusedId(stu.id)}
+                        onBlur={() =>
+                          setFocusedId((cur) => (cur === stu.id ? null : cur))
+                        }
+                      />
+                    </td>
+                  );
+                })}
+                {/* WS ST1, WS ST2, WS TE — 30 / 30 / 40 of ST weight */}
+                {byCat.ST.map((_, i) => {
+                  const item = breakdown?.items[i];
+                  return (
+                    <td key={`ws-${i}`} className={`${numCell} bg-[#fff7cc]`}>
+                      {item && item.ws > 0 ? item.ws.toFixed(2) : ""}
+                    </td>
+                  );
+                })}
+                <td className={`${numCell} font-semibold bg-[#e8f0fe]`}>
+                  {result.ps > 0 ? result.ps.toFixed(2) : ""}
+                </td>
+                <td className={`${numCell} font-semibold bg-[#d9ead3]`}>
+                  {result.ws > 0 ? result.ws.toFixed(2) : ""}
+                </td>
+              </Fragment>
+            );
+          }
+          const catKey = cat.toLowerCase() as "ww" | "pt";
           const result = r[catKey];
           return (
             <Fragment key={cat}>
@@ -222,9 +286,6 @@ export function ClassRecordSheet({
         <td className={`${numCell} font-bold`}>
           {r.transmuted > 0 ? r.transmuted : ""}
         </td>
-        <td className={`${numCell} font-bold`}>
-          {r.transmuted > 0 ? shortLetterGrade(r.transmuted) : ""}
-        </td>
       </tr>
     );
   };
@@ -235,79 +296,134 @@ export function ClassRecordSheet({
       className="bg-white text-black text-[10px] leading-tight print:text-[9px]"
     >
       {/* DepEd header */}
-      <div className="border-2 border-black">
-        <div className="flex items-start justify-between px-3 py-2 border-b border-black">
+      <div className="border-2 border-black print:break-inside-avoid">
+        <div className="flex flex-row items-start justify-between px-3 py-2 border-b border-black print:flex-row print:items-start print:justify-between print:px-3 print:py-2">
           <img
             src="/images/deped-seal.png"
             alt="DepEd Seal"
-            className="h-16 w-16 shrink-0 object-contain"
+            className="h-16 w-16 shrink-0 object-contain print:h-14 print:w-14"
           />
-          <div className="flex-1 text-center px-4">
-            <div className="text-sm font-bold uppercase tracking-wide">
+          <div className="flex-1 text-center px-4 print:px-4">
+            <div className="text-sm font-bold uppercase tracking-wide print:text-[13px] print:leading-tight">
               Strengthened Senior High School Class Record
             </div>
-            <div className="text-[10px] italic mt-0.5">
+            <div className="text-[10px] italic mt-0.5 print:text-[9px] print:mt-0.5">
               (Pursuant to DepEd Order 15 series of 2026)
             </div>
           </div>
           <img
             src="/images/deped-logo.png"
             alt="DepEd"
-            className="h-16 w-auto shrink-0 object-contain"
+            className="h-16 w-auto shrink-0 object-contain print:h-14 print:w-auto"
           />
         </div>
 
-        <table className="w-full border-collapse border-b border-black text-[10px]">
+        {/* Top meta block: table-auto (NOT fixed) so long values like
+            "SANTA MONICA NATIONAL HIGH SCHOOL" wrap instead of overlapping
+            neighbouring cells. Column widths via colgroup; values break words. */}
+        <table className="eclass-meta-top w-full border-collapse text-[10px] print:text-[9px]">
+          <colgroup>
+            <col style={{ width: "11%" }} />
+            <col style={{ width: "27%" }} />
+            <col style={{ width: "11%" }} />
+            <col style={{ width: "27%" }} />
+            <col style={{ width: "12%" }} />
+            <col style={{ width: "12%" }} />
+          </colgroup>
           <tbody>
             <tr>
-              <td className={`${cell} font-bold whitespace-nowrap w-[1%]`}>REGION</td>
-              <td className={`${cell} uppercase min-w-[100px]`}>
+              <td className="border border-black px-1 py-0.5 font-bold whitespace-normal">
+                REGION
+              </td>
+              <td
+                className="border border-black px-1 py-0.5 uppercase"
+                style={{ overflowWrap: "anywhere", wordBreak: "break-word" }}
+              >
                 {String(section.region ?? "")}
               </td>
-              <td className={`${cell} font-bold whitespace-nowrap w-[1%]`}>DIVISION</td>
-              <td className={`${cell} uppercase min-w-[100px]`}>
+              <td className="border border-black px-1 py-0.5 font-bold whitespace-normal">
+                DIVISION
+              </td>
+              <td
+                className="border border-black px-1 py-0.5 uppercase"
+                style={{ overflowWrap: "anywhere", wordBreak: "break-word" }}
+              >
                 {String(section.division ?? "")}
               </td>
               <td
                 rowSpan={2}
-                className={`${cell} font-bold whitespace-nowrap align-middle w-[1%]`}
+                className="border border-black px-1 py-0.5 font-bold whitespace-normal align-middle"
               >
                 SCHOOL YEAR
               </td>
-              <td rowSpan={2} className={`${cell} uppercase align-middle min-w-[80px]`}>
+              <td
+                rowSpan={2}
+                className="border border-black px-1 py-0.5 uppercase align-middle"
+                style={{ overflowWrap: "anywhere", wordBreak: "break-word" }}
+              >
                 {String(section.school_year ?? "")}
               </td>
             </tr>
             <tr>
-              <td className={`${cell} font-bold whitespace-nowrap`}>SCHOOL NAME</td>
-              <td className={`${cell} uppercase`}>{String(section.school_name ?? "")}</td>
-              <td className={`${cell} font-bold whitespace-nowrap`}>SCHOOL ID</td>
-              <td className={`${cell} uppercase`}>{String(section.school_id ?? "")}</td>
+              <td className="border border-black px-1 py-0.5 font-bold whitespace-normal">
+                SCHOOL NAME
+              </td>
+              <td
+                className="border border-black px-1 py-0.5 uppercase"
+                style={{ overflowWrap: "anywhere", wordBreak: "break-word" }}
+              >
+                {String(section.school_name ?? "")}
+              </td>
+              <td className="border border-black px-1 py-0.5 font-bold whitespace-normal">
+                SCHOOL ID
+              </td>
+              <td
+                className="border border-black px-1 py-0.5 uppercase"
+                style={{ overflowWrap: "anywhere", wordBreak: "break-word" }}
+              >
+                {String(section.school_id ?? "")}
+              </td>
             </tr>
           </tbody>
         </table>
 
-        <div className="grid grid-cols-2 md:grid-cols-6 text-[10px]">
-          {[
-            ["TERM", TERM_LABELS[term - 1] ?? `TERM ${term}`],
-            [
-              "GRADE LEVEL AND SECTION",
-              `${section.grade_level ?? ""} - ${section.section_name ?? ""}`,
-            ],
-            ["TEACHER", section.teacher_name],
-            ["TRACK", section.track || section.strand],
-            ["SUBJECT", section.subject_name],
-            ["SUBJECT TYPE", subjectTypeLabel],
-          ].map(([label, value]) => (
-            <div
-              key={String(label)}
-              className="border-r border-black last:border-r-0 px-2 py-1.5 min-h-[36px]"
-            >
-              <div className="font-bold text-[9px]">{String(label)}</div>
-              <div className="uppercase mt-0.5">{String(value ?? "")}</div>
-            </div>
-          ))}
-        </div>
+        {/* Second meta row: table (not grid) so screen == print.
+            The old `grid grid-cols-2 md:grid-cols-6` collapsed to 2 columns in print
+            because `md:` is a screen breakpoint — hence the mismatched printout.
+            Table with fixed layout guarantees 6 equal columns on screen AND paper.
+            No data removed — same 6 fields, same values. */}
+        <table className="eclass-meta-table w-full border-collapse table-fixed text-[10px] print:text-[9px]">
+          <tbody>
+            <tr>
+              {(
+                [
+                  ["TERM", TERM_LABELS[term - 1] ?? `TERM ${term}`],
+                  [
+                    "GRADE LEVEL AND SECTION",
+                    `${section.grade_level ?? ""} - ${section.section_name ?? ""}`,
+                  ],
+                  ["TEACHER", section.teacher_name],
+                  ["TRACK", section.track || section.strand],
+                  ["SUBJECT", section.subject_name],
+                  ["SUBJECT TYPE", subjectTypeLabel],
+                ] as Array<[string, unknown]>
+              ).map(([label, value]) => (
+                <td
+                  key={String(label)}
+                  className="border border-black px-2 py-1.5 align-top text-left w-[16.666%] print:px-1.5 print:py-1"
+                  style={{ overflowWrap: "anywhere" }}
+                >
+                  <div className="font-bold text-[9px] leading-tight print:text-[8px] print:leading-tight">
+                    {String(label)}
+                  </div>
+                  <div className="uppercase mt-0.5 leading-tight print:mt-0.5">
+                    {String(value ?? "")}
+                  </div>
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       {/* Grading table */}
@@ -321,32 +437,27 @@ export function ClassRecordSheet({
               <th rowSpan={2} className={`${thCell} text-left min-w-[160px]`}>
                 LEARNERS&apos; NAMES
               </th>
-              {activeCats.map((cat) => (
-                <th
-                  key={cat}
-                  colSpan={byCat[cat].length + 3}
-                  className={thCell}
-                >
-                  {cat === "WW" &&
-                    `WRITTEN / ORAL WORKS (${Math.round(weights.ww * 100)}%)`}
-                  {cat === "PT" &&
-                    `PRODUCT / PERFORMANCE TASKS (${Math.round(weights.pt * 100)}%)`}
-                  {cat === "ST" &&
-                    `SUMMATIVE TESTS & TERM EXAMINATION (${Math.round(weights.st * 100)}%)`}
-                </th>
-              ))}
+              {activeCats.map((cat) => {
+                const n = byCat[cat].length;
+                const span = cat === "ST" ? n + n + 2 : n + 3;
+                return (
+                  <th key={cat} colSpan={span} className={thCell}>
+                    {cat === "WW" &&
+                      `WRITTEN / ORAL WORKS (${Math.round(weights.ww * 100)}%)`}
+                    {cat === "PT" &&
+                      `PRODUCT / PERFORMANCE TASKS (${Math.round(weights.pt * 100)}%)`}
+                    {cat === "ST" &&
+                      `SUMMATIVE TESTS & TERM EXAMINATION (${Math.round(weights.st * 100)}%)`}
+                  </th>
+                );
+              })}
               <th rowSpan={2} className={`${thCell} min-w-[52px]`}>
                 Initial
                 <br />
                 Grade
               </th>
               <th rowSpan={2} className={`${thCell} min-w-[52px]`}>
-                Transmuted
-                <br />
-                Grade
-              </th>
-              <th rowSpan={2} className={`${thCell} min-w-[44px]`}>
-                Letter
+                Term
                 <br />
                 Grade
               </th>
@@ -399,9 +510,28 @@ export function ClassRecordSheet({
                       </th>
                     );
                   })}
-                  <th className={`${thCell} min-w-[40px]`}>Total</th>
-                  <th className={`${thCell} min-w-[40px]`}>PS</th>
-                  <th className={`${thCell} min-w-[40px]`}>WS</th>
+                  {cat === "ST" ? (
+                    <>
+                      {byCat[cat].map((_, i) => {
+                        const subW = getSTSubWeights(byCat[cat].length)[i] ?? 0;
+                        const lab = assessmentColumnLabel(cat, i, byCat[cat].length);
+                        return (
+                          <th key={`ws-${lab}`} className={`${thCell} min-w-[44px] bg-[#fff7cc] !text-black text-[9px]`}>
+                            WS {lab}
+                            <div className="font-normal text-[8px]">({Math.round(subW * 100)}%)</div>
+                          </th>
+                        );
+                      })}
+                      <th className={`${thCell} min-w-[40px] bg-[#e8f0fe] !text-black`}>PS</th>
+                      <th className={`${thCell} min-w-[40px] bg-[#d9ead3] !text-black`}>WS</th>
+                    </>
+                  ) : (
+                    <>
+                      <th className={`${thCell} min-w-[40px]`}>Total</th>
+                      <th className={`${thCell} min-w-[40px]`}>PS</th>
+                      <th className={`${thCell} min-w-[40px]`}>WS</th>
+                    </>
+                  )}
                 </Fragment>
               ))}
             </tr>
@@ -414,6 +544,29 @@ export function ClassRecordSheet({
                   (s, a) => s + assessmentMax(a),
                   0,
                 );
+                if (cat === "ST") {
+                  const subWs = getSTSubWeights(byCat[cat].length);
+                  return (
+                    <Fragment key={cat}>
+                      {byCat[cat].map((a) => (
+                        <td key={a.id} className={`${numCell} bg-[#f5f5f5]`}>
+                          {assessmentMax(a)}
+                        </td>
+                      ))}
+                      {byCat[cat].map((_, i) => (
+                        <td key={`hps-ws-${i}`} className={`${numCell} bg-[#fff7cc]`}>
+                          {subWs[i] ? `${Math.round(subWs[i] * 100)}%` : ""}
+                        </td>
+                      ))}
+                      <td className={`${numCell} bg-[#e8f0fe]`}>
+                        {totalHPS > 0 ? "100.00" : ""}
+                      </td>
+                      <td className={`${numCell} bg-[#d9ead3]`}>
+                        {totalHPS > 0 ? `${Math.round(catWeight[cat] * 100)}%` : ""}
+                      </td>
+                    </Fragment>
+                  );
+                }
                 return (
                   <Fragment key={cat}>
                     {byCat[cat].map((a) => (
@@ -431,7 +584,7 @@ export function ClassRecordSheet({
                   </Fragment>
                 );
               })}
-              <td colSpan={3} className={`${cell} bg-[#f5f5f5]`} />
+              <td colSpan={2} className={`${cell} bg-[#f5f5f5]`} />
             </tr>
           </thead>
           <tbody>
@@ -471,24 +624,24 @@ export function ClassRecordSheet({
         </table>
       </div>
 
-      {/* Signature footer - Prepared by (left) / Checked by (right) with space for handwritten signature */}
-      <div className="mt-10 flex flex-col sm:flex-row justify-between gap-8 px-2 sm:px-6 print:mt-8 print:gap-4">
-        <div className="flex-1 flex flex-col items-center sm:items-start text-center sm:text-left min-w-0">
-          <div className="text-[10px] uppercase tracking-wide">Prepared by:</div>
+      {/* Signature footer - Prepared by (left) / Checked by (right) — utilizes bottom space, stays side-by-side in print */}
+      <div className="term-footer mt-10 flex flex-col sm:flex-row justify-between gap-8 px-2 sm:px-6 print:mt-3 print:gap-6 print:flex-row print:justify-between print:px-2 print:pb-0">
+        <div className="flex-1 flex flex-col items-center sm:items-start text-center sm:text-left min-w-0 print:items-start">
+          <div className="text-[10px] uppercase tracking-wide print:text-[9px]">Prepared by:</div>
           {/* Signature space - blank area for handwritten signature */}
-          <div className="h-14 sm:h-16 w-full max-w-[260px] border-b border-black mt-6 mb-2 print:h-14" aria-hidden />
-          <div className="font-bold uppercase text-[11px] tracking-wide border-b border-black sm:border-0 pb-0.5 min-w-[180px] max-w-[260px] w-full text-center sm:text-left">
+          <div className="h-14 sm:h-16 w-full max-w-[260px] border-b border-black mt-6 mb-2 print:h-10 print:mt-3 print:mb-1.5" aria-hidden />
+          <div className="font-bold uppercase text-[11px] tracking-wide border-b border-black sm:border-0 pb-0.5 min-w-[180px] max-w-[260px] w-full text-center sm:text-left print:text-[10px] print:min-w-[160px] print:pb-0">
             {preparedBy || "_________________________"}
           </div>
-          <div className="text-[9px] italic mt-1">{preparedByPos}</div>
+          <div className="text-[9px] italic mt-1 print:text-[8px] print:mt-1">{preparedByPos}</div>
         </div>
-        <div className="flex-1 flex flex-col items-center sm:items-end text-center sm:text-right min-w-0">
-          <div className="text-[10px] uppercase tracking-wide">Checked by:</div>
-          <div className="h-14 sm:h-16 w-full max-w-[260px] border-b border-black mt-6 mb-2 print:h-14" aria-hidden />
-          <div className="font-bold uppercase text-[11px] tracking-wide border-b border-black sm:border-0 pb-0.5 min-w-[180px] max-w-[260px] w-full text-center sm:text-right">
+        <div className="flex-1 flex flex-col items-center sm:items-end text-center sm:text-right min-w-0 print:items-end">
+          <div className="text-[10px] uppercase tracking-wide print:text-[9px]">Checked by:</div>
+          <div className="h-14 sm:h-16 w-full max-w-[260px] border-b border-black mt-6 mb-2 print:h-10 print:mt-3 print:mb-1.5" aria-hidden />
+          <div className="font-bold uppercase text-[11px] tracking-wide border-b border-black sm:border-0 pb-0.5 min-w-[180px] max-w-[260px] w-full text-center sm:text-right print:text-[10px] print:min-w-[160px] print:pb-0">
             {checkedBy || "_________________________"}
           </div>
-          <div className="text-[9px] italic mt-1">{checkedByPos}</div>
+          <div className="text-[9px] italic mt-1 print:text-[8px] print:mt-1">{checkedByPos}</div>
         </div>
       </div>
     </div>
