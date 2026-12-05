@@ -3,10 +3,12 @@ import { toast } from "sonner";
 import {
   assessmentColumnLabel,
   assessmentMax,
+  computeAssessmentMps,
   computeSTBreakdown,
   computeTerm,
   extraMaxes,
   getSTSubWeights,
+  getTermExamAssessment,
   partScoreSum,
   SUBJECT_TYPES,
   TERM_LABELS,
@@ -39,6 +41,7 @@ function CombinedScoreInput({
   onFocus,
   onBlur,
   readOnly,
+  previewValue,
 }: {
   initial: number | null;
   max: number;
@@ -46,6 +49,7 @@ function CombinedScoreInput({
   onFocus?: () => void;
   onBlur?: () => void;
   readOnly?: boolean;
+  previewValue?: number | null;
 }) {
   const [val, setVal] = useState(initial?.toString() ?? "");
   const ref = useRef(initial);
@@ -53,6 +57,10 @@ function CombinedScoreInput({
     setVal(initial?.toString() ?? "");
     ref.current = initial;
   }, [initial]);
+
+  // ADDITIVE: Excel-style fill preview — show the dragged value faintly
+  // in empty cells while dragging, without touching saved state.
+  const showPreview = val === "" && previewValue !== undefined && previewValue !== null;
 
   if (readOnly) {
     return (
@@ -66,7 +74,7 @@ function CombinedScoreInput({
     <input
       type="number"
       inputMode="decimal"
-      value={val}
+      value={showPreview ? String(previewValue) : val}
       min={0}
       max={max}
       step="1"
@@ -74,6 +82,8 @@ function CombinedScoreInput({
       onFocus={onFocus}
       onBlur={() => {
         onBlur?.();
+        // If this blur was caused by starting a fill-drag, skip save.
+        if ((window as any).__eclassFilling) return;
         const num = val === "" ? null : Number(val);
         if (num === ref.current) return;
         if (num !== null && (Number.isNaN(num) || num < 0 || num > max)) {
@@ -92,9 +102,16 @@ function CombinedScoreInput({
         }
         onSave(num);
       }}
-      className="w-full min-w-[36px] px-0.5 py-0.5 text-center bg-transparent focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary text-[10px] font-mono print:bg-transparent print:ring-0"
+      className={`w-full min-w-[36px] px-0.5 py-0.5 text-center bg-transparent focus:bg-white focus:outline-none focus:ring-1 focus:ring-primary text-[10px] font-mono print:bg-transparent print:ring-0 ${showPreview ? "text-primary/50" : ""}`}
     />
   );
+}
+
+export interface BulkFillTarget {
+  studentId: string;
+  assessmentId: string;
+  score: number | null;
+  part: number;
 }
 
 export interface ClassRecordSheetProps {
@@ -121,6 +138,10 @@ export interface ClassRecordSheetProps {
     part: number,
   ) => void;
   onDeleteAssessment?: (aid: string) => void;
+  // ADDITIVE: optional bulk saver for Excel-style fill. When provided,
+  // a fill-drag commits with ONE call instead of N single saves.
+  // Existing onSaveScore behaviour is untouched.
+  onBulkFill?: (targets: BulkFillTarget[]) => void | Promise<void>;
 }
 
 export function ClassRecordSheet({
@@ -136,6 +157,7 @@ export function ClassRecordSheet({
   onDeleteAssessment,
   onEditAssessment,
   onOpenDetails,
+  onBulkFill,
 }: ClassRecordSheetProps) {
   const activeCats = (["WW", "PT", "ST"] as Category[]).filter(
     (c) => c !== "ST" || weights.st > 0,
@@ -148,6 +170,14 @@ export function ClassRecordSheet({
 
   const males = students.filter((s) => (s.sex ?? "M").toUpperCase() === "M");
   const females = students.filter((s) => (s.sex ?? "").toUpperCase() === "F");
+
+  // Term Exam MPS: TE is always the last ST column.
+  const termExam = getTermExamAssessment(byCat.ST);
+  const teMps = computeAssessmentMps(
+    scoreMap as Record<string, Record<string, PartScore>>,
+    termExam,
+    students.map((s) => s.id),
+  );
 
   const subjectTypeLabel =
     SUBJECT_TYPES.find((t) => t.value === subjectType)?.label ?? subjectType;
@@ -185,16 +215,151 @@ export function ClassRecordSheet({
 
   const [focusedId, setFocusedId] = useState<string | null>(null);
 
+  // ADDITIVE-ONLY: Excel-style fill-drag state. Nothing existing removed.
+  // orderedStudents mirrors visual row order (males then females).
+  const orderedStudents = [...males, ...females];
+  const rowIndexOf = (studentId: string) =>
+    orderedStudents.findIndex((s) => s.id === studentId);
+  const [fillDrag, setFillDrag] = useState<{
+    assessmentId: string;
+    value: number;
+    max: number;
+    startRow: number;
+    endRow: number;
+  } | null>(null);
+  const fillDragRef = useRef<typeof fillDrag>(null);
+  fillDragRef.current = fillDrag;
+
+  const isInFillRange = (assessmentId: string, rowIndex: number) => {
+    if (!fillDrag || fillDrag.assessmentId !== assessmentId) return false;
+    const lo = Math.min(fillDrag.startRow, fillDrag.endRow);
+    const hi = Math.max(fillDrag.startRow, fillDrag.endRow);
+    return rowIndex >= lo && rowIndex <= hi;
+  };
+
+  const handleFillStart = (
+    e: React.MouseEvent,
+    assessmentId: string,
+    value: number | null,
+    max: number,
+    rowIndex: number,
+  ) => {
+    if (value === null || value === undefined) {
+      toast.error("Enter a score first, then drag the corner to fill");
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    (window as any).__eclassFilling = true;
+    setFillDrag({ assessmentId, value, max, startRow: rowIndex, endRow: rowIndex });
+  };
+
+  const handleFillEnter = (assessmentId: string, rowIndex: number) => {
+    setFillDrag((prev) => {
+      if (!prev || prev.assessmentId !== assessmentId) return prev;
+      if (prev.endRow === rowIndex) return prev;
+      return { ...prev, endRow: rowIndex };
+    });
+  };
+
+  // Commit on mouse-up anywhere (added once, additive).
+  useEffect(() => {
+    const onUp = () => {
+      const drag = fillDragRef.current;
+      (window as any).__eclassFilling = false;
+      if (!drag) return;
+      const lo = Math.min(drag.startRow, drag.endRow);
+      const hi = Math.max(drag.startRow, drag.endRow);
+      setFillDrag(null);
+      if (hi === lo) return; // single click on handle — no fill
+      const targets: BulkFillTarget[] = [];
+      let existingCount = 0;
+      for (let i = lo; i <= hi; i++) {
+        const stu = orderedStudents[i];
+        if (!stu) continue;
+        if (i === drag.startRow) continue; // source already has the value
+        const rec = (scoreMap[stu.id]?.[drag.assessmentId] ?? {}) as PartScore;
+        const cur = partScoreSum(rec);
+        if (cur !== null && cur !== undefined && cur !== drag.value) existingCount++;
+        targets.push({ studentId: stu.id, assessmentId: drag.assessmentId, score: drag.value, part: 1 });
+      }
+      if (!targets.length) return;
+      if (existingCount > 0) {
+        const ok = confirm(
+          `Fill ${targets.length} student${targets.length === 1 ? "" : "s"} with ${drag.value}? This will replace ${existingCount} existing score${existingCount === 1 ? "" : "s"}.`,
+        );
+        if (!ok) return;
+      }
+      if (onBulkFill) {
+        onBulkFill(targets);
+      } else {
+        targets.forEach((t) => onSaveScore(t.studentId, t.assessmentId, t.score, t.part));
+        toast.success(`Filled ${targets.length} students with ${drag.value}`);
+      }
+    };
+    window.addEventListener("mouseup", onUp);
+    return () => window.removeEventListener("mouseup", onUp);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orderedStudents.length, scoreMap, onBulkFill, onSaveScore]);
+
+  // One assessment cell, shared by WW/PT and ST so the Excel fill handle
+  // works everywhere (multi-part/read-only cells keep no handle).
+  const renderScoreCell = (
+    a: Assessment,
+    stu: (typeof students)[0],
+    sScores: Record<string, PartScore>,
+    globalRow: number,
+  ) => {
+    const rec: PartScore = sScores[a.id] ?? {};
+    const hasExtras = extraMaxes(a).length > 0;
+    const sum = partScoreSum(rec);
+    const inRange = isInFillRange(a.id, globalRow);
+    return (
+      <td
+        key={a.id}
+        className={`${numCell} p-0 relative select-none ${inRange ? "bg-blue-200" : ""}`}
+        onMouseEnter={() => handleFillEnter(a.id, globalRow)}
+      >
+        <div className="relative">
+          <CombinedScoreInput
+            initial={sum}
+            max={assessmentMax(a)}
+            readOnly={hasExtras}
+            previewValue={inRange ? fillDrag?.value ?? null : null}
+            onSave={(v) => onSaveScore(stu.id, a.id, v, 1)}
+            onFocus={() => setFocusedId(stu.id)}
+            onBlur={() =>
+              setFocusedId((cur) => (cur === stu.id ? null : cur))
+            }
+          />
+          {/* Excel-style fill handle: small corner box, drag down. Hidden for multi-part (read-only) cells + print. */}
+          {!hasExtras && (
+            <span
+              title="Drag down to fill (Excel fill)"
+              onMouseDown={(e) =>
+                handleFillStart(e, a.id, sum, assessmentMax(a), globalRow)
+              }
+              className="print:hidden absolute bottom-0 right-0 h-2.5 w-2.5 translate-x-[1px] translate-y-[1px] cursor-crosshair border border-white bg-primary hover:bg-primary/70"
+            />
+          )}
+        </div>
+      </td>
+    );
+  };
+
   const renderStudentRow = (stu: (typeof students)[0], idx: number) => {
     const sScores = scoreMap[stu.id] ?? {};
     const r = computeTerm(sScores, byCat, weights, trans);
     const isFocused = focusedId === stu.id;
+    // Global visual row index (males block then females block).
+    const globalRow = rowIndexOf(stu.id);
+    const displayIdx = globalRow >= 0 ? globalRow : idx;
     return (
       <tr
         key={stu.id}
         className={isFocused ? "bg-yellow-200 print:bg-transparent" : ""}
       >
-        <td className={`${cell} text-center w-8`}>{idx + 1}</td>
+        <td className={`${cell} text-center w-8`}>{displayIdx + 1}</td>
         <td
           className={`${cell} text-left font-medium whitespace-nowrap min-w-[160px] ${
             isFocused ? "bg-yellow-300 print:bg-transparent" : ""
@@ -208,25 +373,7 @@ export function ClassRecordSheet({
             const breakdown = r.stBreakdown;
             return (
               <Fragment key={cat}>
-                {byCat[cat].map((a) => {
-                  const rec: PartScore = sScores[a.id] ?? {};
-                  const hasExtras = extraMaxes(a).length > 0;
-                  const sum = partScoreSum(rec);
-                  return (
-                    <td key={a.id} className={numCell + " p-0"}>
-                      <CombinedScoreInput
-                        initial={sum}
-                        max={assessmentMax(a)}
-                        readOnly={hasExtras}
-                        onSave={(v) => onSaveScore(stu.id, a.id, v, 1)}
-                        onFocus={() => setFocusedId(stu.id)}
-                        onBlur={() =>
-                          setFocusedId((cur) => (cur === stu.id ? null : cur))
-                        }
-                      />
-                    </td>
-                  );
-                })}
+                {byCat[cat].map((a) => renderScoreCell(a, stu, sScores, globalRow))}
                 {/* WS ST1, WS ST2, WS TE — 30 / 30 / 40 of ST weight */}
                 {byCat.ST.map((_, i) => {
                   const item = breakdown?.items[i];
@@ -249,25 +396,7 @@ export function ClassRecordSheet({
           const result = r[catKey];
           return (
             <Fragment key={cat}>
-              {byCat[cat].map((a) => {
-                const rec: PartScore = sScores[a.id] ?? {};
-                const hasExtras = extraMaxes(a).length > 0;
-                const sum = partScoreSum(rec);
-                return (
-                  <td key={a.id} className={numCell + " p-0"}>
-                    <CombinedScoreInput
-                      initial={sum}
-                      max={assessmentMax(a)}
-                      readOnly={hasExtras}
-                      onSave={(v) => onSaveScore(stu.id, a.id, v, 1)}
-                      onFocus={() => setFocusedId(stu.id)}
-                      onBlur={() =>
-                        setFocusedId((cur) => (cur === stu.id ? null : cur))
-                      }
-                    />
-                  </td>
-                );
-              })}
+              {byCat[cat].map((a) => renderScoreCell(a, stu, sScores, globalRow))}
               <td className={`${numCell} font-semibold`}>
                 {result.total > 0 ? Math.round(result.total) : ""}
               </td>
@@ -610,6 +739,54 @@ export function ClassRecordSheet({
               </tr>
             )}
             {females.map((stu, i) => renderStudentRow(stu, i))}
+            {termExam && (
+              <>
+                <tr>
+                  <td colSpan={totalCols} className={`${cell} bg-[#d9d9d9] font-bold uppercase tracking-wide py-1`}>
+                    Term Exam MPS — {termExam.name} (HPS {teMps.hps})
+                  </td>
+                </tr>
+                {(
+                  [
+                    ["Total Raw Score", teMps.hasData ? String(Math.round(teMps.totalRaw)) : "—"],
+                    ["Mean Score (Total ÷ Takers)", teMps.hasData ? teMps.mean.toFixed(2) : "—"],
+                    ["MPS % (Mean ÷ HPS × 100)", teMps.hasData ? `${teMps.mps.toFixed(2)}%` : "—"],
+                    ["No. of Takers / Enrolled", `${teMps.takers} / ${teMps.enrolled}`],
+                  ] as [string, string][]
+                ).map(([label, value]) => (
+                  <tr key={label}>
+                    <td colSpan={2} className={`${cell} uppercase font-semibold bg-[#f5f5f5]`}>
+                      {label}
+                    </td>
+                    {activeCats.map((cat) => (
+                      <Fragment key={`${label}-${cat}`}>
+                        {byCat[cat].map((a) => (
+                          <td key={a.id} className={`${numCell} font-bold bg-yellow-50 print:bg-transparent`}>
+                            {a.id === termExam.id ? value : ""}
+                          </td>
+                        ))}
+                        {cat === "ST" ? (
+                          <>
+                            {byCat[cat].map((_, i) => (
+                              <td key={`mps-ws-${i}`} className={`${cell} bg-[#f5f5f5]`} />
+                            ))}
+                            <td className={`${cell} bg-[#f5f5f5]`} />
+                            <td className={`${cell} bg-[#f5f5f5]`} />
+                          </>
+                        ) : (
+                          <>
+                            <td className={`${cell} bg-[#f5f5f5]`} />
+                            <td className={`${cell} bg-[#f5f5f5]`} />
+                            <td className={`${cell} bg-[#f5f5f5]`} />
+                          </>
+                        )}
+                      </Fragment>
+                    ))}
+                    <td colSpan={2} className={`${cell} bg-[#f5f5f5]`} />
+                  </tr>
+                ))}
+              </>
+            )}
             {!students.length && (
               <tr>
                 <td
@@ -623,6 +800,21 @@ export function ClassRecordSheet({
           </tbody>
         </table>
       </div>
+
+      {termExam && (
+        <div className="mt-2 border border-black px-2 py-1.5 text-[10px] leading-snug">
+          <span className="font-bold uppercase">Term Exam MPS Computation ({termExam.name}): </span>
+          {teMps.hasData ? (
+            <span>
+              Total {Math.round(teMps.totalRaw)} ÷ Takers {teMps.takers} = Mean {teMps.mean.toFixed(2)} ÷ HPS {teMps.hps} × 100 ={" "}
+              <span className="font-bold">{teMps.mps.toFixed(2)}%</span>
+              <span className="text-muted-foreground"> (Enrolled: {teMps.enrolled}; blank/absent excluded)</span>
+            </span>
+          ) : (
+            <span className="italic text-muted-foreground">No term exam scores entered yet.</span>
+          )}
+        </div>
+      )}
 
       {/* Signature footer - Prepared by (left) / Checked by (right) — utilizes bottom space, stays side-by-side in print */}
       <div className="term-footer mt-10 flex flex-col sm:flex-row justify-between gap-8 px-2 sm:px-6 print:mt-3 print:gap-6 print:flex-row print:justify-between print:px-2 print:pb-0">

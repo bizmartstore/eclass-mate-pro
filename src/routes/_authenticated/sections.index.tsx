@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Plus, Pencil, Trash2, ChevronRight } from "lucide-react";
+import { Plus, Pencil, Trash2, ChevronRight, Copy } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAllRows } from "@/lib/supabase-pagination";
 import { Button } from "@/components/ui/button";
@@ -64,6 +64,10 @@ function SectionsPage() {
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string } | null>(null);
   const [pin, setPin] = useState("");
   const [verifying, setVerifying] = useState(false);
+  const [duplicateTarget, setDuplicateTarget] = useState<Record<string, any> | null>(null);
+  const [duplicateName, setDuplicateName] = useState("");
+  const [duplicateSchoolYear, setDuplicateSchoolYear] = useState("");
+  const [duplicateSemester, setDuplicateSemester] = useState("");
 
   const { data: sections = [] } = useQuery({
     queryKey: ["sections"],
@@ -175,6 +179,125 @@ function SectionsPage() {
       return;
     }
     del.mutate(deleteTarget.id);
+  };
+
+  // ADDITIVE-ONLY: Duplicate a section including its Input Data (sections row)
+  // and Students. Term 1/2/3 data (assessments + student_scores) is
+  // intentionally NOT copied — the new section starts with empty terms.
+  // No DELETE calls here by design.
+  const duplicate = useMutation({
+    mutationFn: async (opts: {
+      sourceId: string;
+      newSectionName: string;
+      newSchoolYear: string;
+      newSemester: string;
+    }) => {
+      const { data: u } = await supabase.auth.getUser();
+      if (!u.user) throw new Error("Not signed in");
+
+      // 1. Fetch source section (all Input Data columns).
+      const { data: src, error: srcErr } = await supabase
+        .from("sections")
+        .select("*")
+        .eq("id", opts.sourceId)
+        .single();
+      if (srcErr) throw srcErr;
+      if (!src) throw new Error("Source section not found");
+
+      // 2. Insert new section — copy every Input Data field, only override
+      // the naming fields the teacher edited in the dialog.
+      const { data: inserted, error: insErr } = await supabase
+        .from("sections")
+        .insert({
+          teacher_id: u.user.id,
+          grade_level: (src as any).grade_level,
+          track: (src as any).track,
+          strand: (src as any).strand,
+          section_name: opts.newSectionName,
+          school_year: opts.newSchoolYear,
+          semester: opts.newSemester,
+          adviser: (src as any).adviser,
+          subject_name: (src as any).subject_name,
+          subject_type: (src as any).subject_type,
+          region: (src as any).region,
+          division: (src as any).division,
+          school_name: (src as any).school_name,
+          school_id: (src as any).school_id,
+          teacher_name: (src as any).teacher_name,
+          prepared_by: (src as any).prepared_by,
+          prepared_by_position: (src as any).prepared_by_position,
+          checked_by: (src as any).checked_by,
+          checked_by_position: (src as any).checked_by_position,
+        })
+        .select("id")
+        .single();
+      if (insErr) throw insErr;
+      const newSectionId = (inserted as any).id as string;
+
+      // 3. Copy students only (no scores — scores belong to terms).
+      const students = await fetchAllRows<any>(
+        "students",
+        "lrn, last_name, first_name, middle_name, sex, status",
+        (q) => q.eq("section_id", opts.sourceId),
+      );
+
+      let copiedStudents = 0;
+      if (students.length > 0) {
+        const rows = students.map((s: any) => ({
+          teacher_id: u.user.id,
+          section_id: newSectionId,
+          lrn: s.lrn ?? null,
+          last_name: s.last_name,
+          first_name: s.first_name,
+          middle_name: s.middle_name ?? null,
+          sex: s.sex ?? "M",
+          status: s.status ?? "ACTIVE",
+        }));
+        const { error: stuInsErr } = await supabase.from("students").insert(rows);
+        if (stuInsErr) throw stuInsErr;
+        copiedStudents = rows.length;
+      }
+
+      // NOTE: assessments + student_scores (Term 1/2/3) are deliberately skipped.
+      return { newSectionId, copiedStudents };
+    },
+    onSuccess: ({ copiedStudents }) => {
+      qc.invalidateQueries({ queryKey: ["sections"] });
+      toast.success(
+        `Section duplicated (${copiedStudents} student${copiedStudents === 1 ? "" : "s"} copied, terms start empty)`
+      );
+      setDuplicateTarget(null);
+      setDuplicateName("");
+      setDuplicateSchoolYear("");
+      setDuplicateSemester("");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const openDuplicateDialog = (s: Record<string, any>) => {
+    setDuplicateTarget(s);
+    setDuplicateName(`${s.section_name ?? ""} (Copy)`.trim());
+    setDuplicateSchoolYear(s.school_year ?? "");
+    setDuplicateSemester(s.semester ?? "Term 1");
+  };
+
+  const confirmDuplicate = () => {
+    if (!duplicateTarget) return;
+    const name = duplicateName.trim();
+    if (!name) {
+      toast.error("Enter a name for the duplicated section");
+      return;
+    }
+    if (!duplicateSchoolYear.trim()) {
+      toast.error("Enter a school year");
+      return;
+    }
+    duplicate.mutate({
+      sourceId: duplicateTarget.id as string,
+      newSectionName: name,
+      newSchoolYear: duplicateSchoolYear.trim(),
+      newSemester: duplicateSemester || (duplicateTarget.semester as string) || "Term 1",
+    });
   };
 
   return (
@@ -297,6 +420,14 @@ function SectionsPage() {
               <Button
                 size="sm"
                 variant="outline"
+                title="Duplicate section (copies students + input data, terms start empty)"
+                onClick={() => openDuplicateDialog(s)}
+              >
+                <Copy className="h-4 w-4" />
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
                 onClick={() => {
                   setPin("");
                   setDeleteTarget({ id: s.id, label: `Grade ${s.grade_level} - ${s.section_name}` });
@@ -333,6 +464,65 @@ function SectionsPage() {
               disabled={verifying || del.isPending || pin.length !== 6}
             >
               {verifying || del.isPending ? "Deleting..." : "Permanently Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!duplicateTarget}
+        onOpenChange={(o) => {
+          if (!o) {
+            setDuplicateTarget(null);
+            setDuplicateName("");
+            setDuplicateSchoolYear("");
+            setDuplicateSemester("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Duplicate Section</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            Copies <strong>Grade {duplicateTarget?.grade_level} - {duplicateTarget?.section_name}</strong> including
+            its Input Data and Students. Term 1, Term 2, Term 3 assessments and scores are{" "}
+            <strong>not</strong> copied — the new section starts with empty terms. Nothing will be deleted.
+          </p>
+          <div className="grid gap-3 mt-2">
+            <Field label="New Section Name">
+              <Input
+                value={duplicateName}
+                onChange={(e) => setDuplicateName(e.target.value)}
+                placeholder="e.g. St. Matthew (Copy)"
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="School Year">
+                <Input
+                  value={duplicateSchoolYear}
+                  onChange={(e) => setDuplicateSchoolYear(e.target.value)}
+                  placeholder="2025-2026"
+                />
+              </Field>
+              <Field label="Term">
+                <Select value={duplicateSemester} onValueChange={setDuplicateSemester}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Term 1">Term 1</SelectItem>
+                    <SelectItem value="Term 2">Term 2</SelectItem>
+                    <SelectItem value="Term 3">Term 3</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button
+              onClick={confirmDuplicate}
+              disabled={duplicate.isPending || !duplicateName.trim() || !duplicateSchoolYear.trim()}
+            >
+              {duplicate.isPending ? "Duplicating..." : "Duplicate"}
             </Button>
           </DialogFooter>
         </DialogContent>

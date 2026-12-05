@@ -45,8 +45,10 @@ import {
 import { ClassRecordSheet } from "@/components/ClassRecordSheet";
 import {
   assessmentMax,
+  computeAssessmentMps,
   computeTerm,
   extraMaxes,
+  getTermExamAssessment,
   getWeights,
   partScoreSum,
   selectEffectiveTransmutationTable,
@@ -494,7 +496,7 @@ function InputDataTab({ section }: { section: Record<string, any> }) {
       } catch {}
       // Try to save with new signature columns; fallback if columns not yet migrated
       const payload: Record<string, any> = { ...form };
-      let { error } = await supabase.from("sections").update(payload).eq("id", section.id);
+      let { error } = await supabase.from("sections").update(payload as any).eq("id", section.id);
       if (error && (error.code === "42703" || error.message?.includes("prepared_by") || error.message?.includes("checked_by") || error.message?.includes("prepared_by_position") || error.message?.includes("checked_by_position"))) {
         // columns missing on remote DB (migration not yet applied) -> fallback to teacher_name/adviser
         // but keep positions in localStorage so UI doesn't revert to Master Teacher II
@@ -505,7 +507,7 @@ function InputDataTab({ section }: { section: Record<string, any> }) {
         delete fallback.checked_by_position;
         fallback.teacher_name = form.prepared_by || form.teacher_name;
         fallback.adviser = form.checked_by || form.adviser;
-        const { error: fbError } = await supabase.from("sections").update(fallback).eq("id", section.id);
+        const { error: fbError } = await supabase.from("sections").update(fallback as any).eq("id", section.id);
         if (fbError) throw fbError;
         // localStorage already holds the selected positions — show hint to apply DB migration for permanent storage
         toast.success("Saved (positions kept locally — please apply DB migration for permanent storage)");
@@ -725,6 +727,17 @@ function TermGrid({
     };
   }, [assessments]);
 
+  const termExam = getTermExamAssessment(byCat.ST);
+  const teMps = useMemo(
+    () =>
+      computeAssessmentMps(
+        scoreMap as Record<string, Record<string, Record<number, number | null>>>,
+        termExam,
+        (students as any[]).map((s: any) => s.id),
+      ),
+    [scoreMap, termExam, students],
+  );
+
   const CAT_CAP: Partial<Record<Category, number>> = { WW: 5, PT: 3, ST: 3 };
 
   const addAssessment = useMutation({
@@ -836,6 +849,41 @@ function TermGrid({
         // Summary aggregates all terms → must refresh when any term score changes
         qc.invalidateQueries({ queryKey: ["scores-all", sectionId] });
       }
+    },
+    [qc, sectionId, term],
+  );
+
+  // ADDITIVE-ONLY: bulk saver for Excel-style fill-drag. Single upsert for
+  // the whole filled range (one toast + one invalidate). Existing
+  // saveScore above is untouched.
+  const bulkFillScores = useCallback(
+    async (
+      targets: Array<{ studentId: string; assessmentId: string; score: number | null; part: number }>,
+    ) => {
+      if (!targets.length) return;
+      const { data: u } = await supabase.auth.getUser();
+      if (!u.user) {
+        toast.error("Not signed in");
+        return;
+      }
+      const rows = targets.map((t) => ({
+        teacher_id: u.user!.id,
+        student_id: t.studentId,
+        assessment_id: t.assessmentId,
+        part: t.part,
+        score: t.score,
+      }));
+      const { error } = await supabase
+        .from("student_scores")
+        .upsert(rows, { onConflict: "student_id,assessment_id,part" });
+      if (error) {
+        toast.error(error.message);
+        return;
+      }
+      toast.success(`Filled ${rows.length} students`);
+      qc.invalidateQueries({ queryKey: ["scores", sectionId, term] });
+      // Summary aggregates all terms → refresh after a bulk fill too
+      qc.invalidateQueries({ queryKey: ["scores-all", sectionId] });
     },
     [qc, sectionId, term],
   );
@@ -956,7 +1004,7 @@ function TermGrid({
         )}
         <div className="ml-auto flex items-center gap-2 flex-wrap">
           <span className="text-xs text-muted-foreground hidden lg:inline">
-            Max 5 quizzes • Max 3 performance • Weights: WW {weights.ww * 100}% • PT {weights.pt * 100}% • ST {weights.st === 0 ? "N/A" : `${weights.st * 100}%`}
+            Max 5 quizzes • Max 3 performance • Weights: WW {weights.ww * 100}% • PT {weights.pt * 100}% • ST {weights.st === 0 ? "N/A" : `${weights.st * 100}%`} • Tip: drag the small corner box down to fill scores like Excel
           </span>
           <BulkPasteScoresDialog
             students={students as any[]}
@@ -988,22 +1036,72 @@ function TermGrid({
 
       {/* Normal inline card */}
       {!isFullscreen && (
-        <Card className="overflow-hidden p-3 md:p-4 print:border-0 print:shadow-none print:p-0">
-          <ClassRecordSheet
-            section={section}
-            term={term}
-            subjectType={subjectType}
-            students={students as any[]}
-            byCat={byCat}
-            scoreMap={scoreMap}
-            weights={weights}
-            trans={trans}
-            onSaveScore={saveScore}
-            onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
-            onEditAssessment={(aid) => setEditingId(aid)}
-            onOpenDetails={(aid) => setDetailsId(aid)}
-          />
-        </Card>
+        <>
+          <Card className="p-4 print:hidden">
+            <div className="text-sm font-medium mb-2">
+              Term {term} Exam MPS{" "}
+              <span className="text-xs font-normal text-muted-foreground">
+                Mean ÷ HPS × 100 · blank/absent excluded
+              </span>
+            </div>
+            {!termExam ? (
+              <div className="text-xs text-muted-foreground italic">
+                No Summative / Term Exam column yet — add an ST column (TE) to compute MPS.
+              </div>
+            ) : !teMps.hasData ? (
+              <div className="text-xs text-muted-foreground italic">
+                {termExam.name} (HPS {teMps.hps}) — no scores entered yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 text-center">
+                <div className="rounded border bg-card p-3">
+                  <div className="text-xs text-muted-foreground">Term Exam</div>
+                  <div className="text-sm font-bold mt-1 truncate" title={termExam.name}>
+                    {termExam.name} / {teMps.hps}
+                  </div>
+                </div>
+                <div className="rounded border bg-card p-3">
+                  <div className="text-xs text-muted-foreground">Total Raw ÷ Takers</div>
+                  <div className="text-sm font-bold mt-1">
+                    {Math.round(teMps.totalRaw)} ÷ {teMps.takers}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">enrolled {teMps.enrolled}</div>
+                </div>
+                <div className="rounded border bg-card p-3">
+                  <div className="text-xs text-muted-foreground">Mean Score</div>
+                  <div className="text-sm font-bold mt-1">{teMps.mean.toFixed(2)}</div>
+                </div>
+                <div className="rounded border bg-card p-3 border-primary">
+                  <div className="text-xs text-muted-foreground">MPS</div>
+                  <div className="text-xl font-bold text-primary mt-1">{teMps.mps.toFixed(2)}%</div>
+                </div>
+                <div className="rounded border bg-muted/50 p-3 text-left col-span-2 md:col-span-1">
+                  <div className="text-[11px] leading-snug text-muted-foreground">
+                    {Math.round(teMps.totalRaw)} ÷ {teMps.takers} = {teMps.mean.toFixed(2)} ÷ {teMps.hps} × 100
+                  </div>
+                </div>
+              </div>
+            )}
+          </Card>
+
+          <Card className="overflow-hidden p-3 md:p-4 print:border-0 print:shadow-none print:p-0">
+            <ClassRecordSheet
+              section={section}
+              term={term}
+              subjectType={subjectType}
+              students={students as any[]}
+              byCat={byCat}
+              scoreMap={scoreMap}
+              weights={weights}
+              trans={trans}
+              onSaveScore={saveScore}
+              onBulkFill={bulkFillScores}
+              onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
+              onEditAssessment={(aid) => setEditingId(aid)}
+              onOpenDetails={(aid) => setDetailsId(aid)}
+            />
+          </Card>
+        </>
       )}
 
       {/* Fullscreen overlay */}
@@ -1089,6 +1187,7 @@ function TermGrid({
                   weights={weights}
                   trans={trans}
                   onSaveScore={saveScore}
+                  onBulkFill={bulkFillScores}
                   onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
                   onEditAssessment={(aid) => setEditingId(aid)}
                   onOpenDetails={(aid) => setDetailsId(aid)}

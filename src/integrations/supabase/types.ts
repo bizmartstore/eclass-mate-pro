@@ -270,56 +270,6 @@ export type Database = {
           },
         ]
       }
-      classroom_shoutouts: {
-        Row: {
-          created_at: string
-          footer_note: string | null
-          id: string
-          intro_text: string | null
-          no_quiz_names: string[]
-          retakers: string[]
-          section_id: string
-          subject_name: string | null
-          teacher_id: string
-          title: string
-          updated_at: string
-        }
-        Insert: {
-          created_at?: string
-          footer_note?: string | null
-          id?: string
-          intro_text?: string | null
-          no_quiz_names?: string[]
-          retakers?: string[]
-          section_id: string
-          subject_name?: string | null
-          teacher_id: string
-          title: string
-          updated_at?: string
-        }
-        Update: {
-          created_at?: string
-          footer_note?: string | null
-          id?: string
-          intro_text?: string | null
-          no_quiz_names?: string[]
-          retakers?: string[]
-          section_id?: string
-          subject_name?: string | null
-          teacher_id?: string
-          title?: string
-          updated_at?: string
-        }
-        Relationships: [
-          {
-            foreignKeyName: "classroom_shoutouts_section_id_fkey"
-            columns: ["section_id"]
-            isOneToOne: false
-            referencedRelation: "sections"
-            referencedColumns: ["id"]
-          },
-        ]
-      }
       transmutation_table: {
         Row: {
           created_at: string

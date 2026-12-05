@@ -382,6 +382,55 @@ export function remarks(g: number): "Passed" | "Failed" {
   return g >= 75 ? "Passed" : "Failed";
 }
 
+export interface AssessmentMps {
+  totalRaw: number;
+  takers: number;
+  enrolled: number;
+  mean: number;
+  hps: number;
+  mps: number;
+  hasData: boolean;
+}
+
+/** Term Exam is always the last ST column (TE). Single SA → TE, SA1+TE → last, SA1+SA2+TE → last. */
+export function getTermExamAssessment(stAssessments: Assessment[]): Assessment | null {
+  if (!stAssessments.length) return null;
+  return stAssessments[stAssessments.length - 1];
+}
+
+/**
+ * MPS (Mean Percentage Score) for one assessment (Term Exam):
+ *   mean = totalRaw / takers
+ *   mps  = mean / hps * 100  ===  totalRaw / (takers * hps) * 100
+ * Only learners with an entered score count as takers (absent/blank excluded).
+ */
+export function computeAssessmentMps(
+  scoreMap: Record<string, Record<string, PartScore | number | null | undefined>>,
+  assessment: Assessment | null,
+  studentIds: string[],
+): AssessmentMps {
+  const enrolled = studentIds.length;
+  if (!assessment) {
+    return { totalRaw: 0, takers: 0, enrolled, mean: 0, hps: 0, mps: 0, hasData: false };
+  }
+  const hps = assessmentMax(assessment);
+  let totalRaw = 0;
+  let takers = 0;
+  for (const sid of studentIds) {
+    const s = partScoreSum(scoreMap[sid]?.[assessment.id]);
+    if (s !== null && s !== undefined && !Number.isNaN(s)) {
+      totalRaw += s;
+      takers += 1;
+    }
+  }
+  if (!takers || hps <= 0) {
+    return { totalRaw, takers, enrolled, mean: 0, hps, mps: 0, hasData: false };
+  }
+  const mean = totalRaw / takers;
+  const mps = (mean / hps) * 100;
+  return { totalRaw, takers, enrolled, mean, hps, mps, hasData: true };
+}
+
 export interface TermComputation {
   ww: CategoryResult;
   pt: CategoryResult;

@@ -12,7 +12,6 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
-import { Route as AuthenticatedClassroomRouteImport } from './routes/_authenticated/classroom'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedQuickEntryRouteImport } from './routes/_authenticated/quick-entry'
 import { Route as AuthenticatedSettingsRouteImport } from './routes/_authenticated/settings'
@@ -32,11 +31,6 @@ const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
   getParentRoute: () => rootRouteImport,
-} as any)
-const AuthenticatedClassroomRoute = AuthenticatedClassroomRouteImport.update({
-  id: '/classroom',
-  path: '/classroom',
-  getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
 const AuthenticatedDashboardRoute = AuthenticatedDashboardRouteImport.update({
   id: '/dashboard',
@@ -68,7 +62,6 @@ const AuthenticatedSectionsIdRoute = AuthenticatedSectionsIdRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
-  '/classroom': typeof AuthenticatedClassroomRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/quick-entry': typeof AuthenticatedQuickEntryRoute
   '/settings': typeof AuthenticatedSettingsRoute
@@ -78,7 +71,6 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
-  '/classroom': typeof AuthenticatedClassroomRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/quick-entry': typeof AuthenticatedQuickEntryRoute
   '/settings': typeof AuthenticatedSettingsRoute
@@ -90,7 +82,6 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
-  '/_authenticated/classroom': typeof AuthenticatedClassroomRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/quick-entry': typeof AuthenticatedQuickEntryRoute
   '/_authenticated/settings': typeof AuthenticatedSettingsRoute
@@ -102,7 +93,6 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/auth'
-    | '/classroom'
     | '/dashboard'
     | '/quick-entry'
     | '/settings'
@@ -112,7 +102,6 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/auth'
-    | '/classroom'
     | '/dashboard'
     | '/quick-entry'
     | '/settings'
@@ -123,7 +112,6 @@ export interface FileRouteTypes {
     | '/'
     | '/_authenticated'
     | '/auth'
-    | '/_authenticated/classroom'
     | '/_authenticated/dashboard'
     | '/_authenticated/quick-entry'
     | '/_authenticated/settings'
@@ -159,13 +147,6 @@ declare module '@tanstack/react-router' {
       fullPath: '/auth'
       preLoaderRoute: typeof AuthRouteImport
       parentRoute: typeof rootRouteImport
-    }
-    '/_authenticated/classroom': {
-      id: '/_authenticated/classroom'
-      path: '/classroom'
-      fullPath: '/classroom'
-      preLoaderRoute: typeof AuthenticatedClassroomRouteImport
-      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/dashboard': {
       id: '/_authenticated/dashboard'
@@ -206,7 +187,6 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthenticatedRouteRouteChildren {
-  AuthenticatedClassroomRoute: typeof AuthenticatedClassroomRoute
   AuthenticatedDashboardRoute: typeof AuthenticatedDashboardRoute
   AuthenticatedQuickEntryRoute: typeof AuthenticatedQuickEntryRoute
   AuthenticatedSettingsRoute: typeof AuthenticatedSettingsRoute
@@ -215,7 +195,6 @@ interface AuthenticatedRouteRouteChildren {
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
-  AuthenticatedClassroomRoute: AuthenticatedClassroomRoute,
   AuthenticatedDashboardRoute: AuthenticatedDashboardRoute,
   AuthenticatedQuickEntryRoute: AuthenticatedQuickEntryRoute,
   AuthenticatedSettingsRoute: AuthenticatedSettingsRoute,
