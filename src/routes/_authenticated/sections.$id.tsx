@@ -889,6 +889,34 @@ function TermGrid({
     [qc, sectionId, term],
   );
 
+  // ADDITIVE-ONLY: per-student per-term score clearer. Deletes ONLY the
+  // given student's score rows for THIS term's assessments. Assessment
+  // columns, other students, and other terms are never touched.
+  const clearStudentScores = useMutation({
+    mutationFn: async (studentId: string) => {
+      const aids = (assessments as any[]).map((a) => a.id);
+      if (!aids.length) throw new Error("No assessment columns in this term.");
+      const { error, count } = await supabase
+        .from("student_scores")
+        .delete({ count: "exact" })
+        .eq("student_id", studentId)
+        .in("assessment_id", aids);
+      if (error) throw error;
+      return count ?? 0;
+    },
+    onSuccess: (count) => {
+      qc.invalidateQueries({ queryKey: ["scores", sectionId, term] });
+      qc.invalidateQueries({ queryKey: ["scores-all", sectionId] });
+      qc.invalidateQueries({ queryKey: ["scores-checker"] });
+      toast.success(
+        count > 0
+          ? `Deleted ${count} score${count === 1 ? "" : "s"} for this student in Term ${term}`
+          : `No scores to delete for this student in Term ${term}`,
+      );
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   // Print helper: force landscape for Term sheets (and let global beforeprint handle Ctrl+P)
   // Also hide browser header/footer text by clearing title temporarily.
   const handlePrintTerm = useCallback(() => {
@@ -1098,6 +1126,7 @@ function TermGrid({
               trans={trans}
               onSaveScore={saveScore}
               onBulkFill={bulkFillScores}
+              onClearStudentScores={(sid) => clearStudentScores.mutate(sid)}
               onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
               onEditAssessment={(aid) => setEditingId(aid)}
               onOpenDetails={(aid) => setDetailsId(aid)}
@@ -1190,6 +1219,7 @@ function TermGrid({
                   trans={trans}
                   onSaveScore={saveScore}
                   onBulkFill={bulkFillScores}
+                  onClearStudentScores={(sid) => clearStudentScores.mutate(sid)}
                   onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
                   onEditAssessment={(aid) => setEditingId(aid)}
                   onOpenDetails={(aid) => setDetailsId(aid)}
