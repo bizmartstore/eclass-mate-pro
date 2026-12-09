@@ -17,6 +17,7 @@ import {
   ClipboardPaste,
   Gift,
   CheckSquare,
+  ArrowRightLeft,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { fetchAllRows, fetchScoresByAssessmentIds } from "@/lib/supabase-pagination";
@@ -1024,6 +1025,7 @@ function TermGrid({
             sectionId={sectionId}
             term={term}
           />
+          <TransferTermScoresButton sectionId={sectionId} currentTerm={term} />
           <Button size="sm" variant="outline" onClick={toggleFullscreen} title={isFullscreen ? "Exit full screen (Esc)" : "View full screen — fits to width so no left/right scroll"}>
             {isFullscreen ? <Minimize2 className="h-4 w-4 mr-1" /> : <Maximize2 className="h-4 w-4 mr-1" />}
             {isFullscreen ? "Exit Full Screen" : "Full Screen"}
@@ -1268,6 +1270,315 @@ function AddAssessmentButton({
               setName(""); setHps("100"); setNotes(""); setOpen(false);
             }}
           >Add</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* -------------------- Transfer / Copy Term Scores (ADDITIVE-ONLY) --------------------
+ * Copies assessment columns + student scores from one term to another
+ * WITHIN THE SAME SECTION. Never deletes anything:
+ * - Source term columns & scores are left untouched.
+ * - Destination term columns & scores are never deleted.
+ * - Matching columns (same Category + same Name, case-insensitive) are reused.
+ * - Mode "add" only fills blank destination scores; "overwrite" replaces
+ *   matching destination scores with source values (with confirm).
+ * RLS already scopes everything to auth.uid() = teacher_id, so other
+ * teachers' data can never be touched. Uses paginated fetches so large
+ * classes (>1000 scores) copy completely.
+ */
+
+function TransferTermScoresButton({
+  sectionId,
+  currentTerm,
+}: {
+  sectionId: string;
+  currentTerm: number;
+}) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [sourceTerm, setSourceTerm] = useState(String(currentTerm));
+  const [destTerm, setDestTerm] = useState(String(currentTerm === 1 ? 2 : 1));
+  const [mode, setMode] = useState<"add" | "overwrite">("add");
+
+  useEffect(() => {
+    if (open) {
+      setSourceTerm(String(currentTerm));
+      setDestTerm(String(currentTerm === 1 ? 2 : 1));
+      setMode("add");
+    }
+  }, [open, currentTerm]);
+
+  const srcNum = Number(sourceTerm);
+  const dstNum = Number(destTerm);
+
+  const { data: srcAssessments = [] } = useQuery({
+    queryKey: ["assessments", sectionId, srcNum],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("assessments")
+        .select("*")
+        .eq("section_id", sectionId)
+        .eq("term", srcNum)
+        .order("category")
+        .order("position");
+      if (error) throw error;
+      return data as any[];
+    },
+    enabled: open,
+  });
+
+  const { data: dstAssessments = [] } = useQuery({
+    queryKey: ["assessments", sectionId, dstNum],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from("assessments")
+        .select("*")
+        .eq("section_id", sectionId)
+        .eq("term", dstNum)
+        .order("category")
+        .order("position");
+      if (error) throw error;
+      return data as any[];
+    },
+    enabled: open,
+  });
+
+  const srcIds = (srcAssessments as any[]).map((a) => a.id);
+  const dstIds = (dstAssessments as any[]).map((a) => a.id);
+
+  const { data: srcScores = [] } = useQuery({
+    queryKey: ["transfer-src-scores", sectionId, srcNum],
+    queryFn: async () => fetchScoresByAssessmentIds(srcIds, "student_id, assessment_id, part, score"),
+    enabled: open && srcIds.length > 0,
+  });
+
+  const { data: dstScores = [] } = useQuery({
+    queryKey: ["transfer-dst-scores", sectionId, dstNum],
+    queryFn: async () => fetchScoresByAssessmentIds(dstIds, "student_id, assessment_id, part, score"),
+    enabled: open && dstIds.length > 0,
+  });
+
+  const normKey = (category: string, name: string) =>
+    `${String(category).toUpperCase()}::${String(name ?? "").trim().toLowerCase()}`;
+
+  const dstByKey = useMemo(() => {
+    const m = new Map<string, any>();
+    for (const a of dstAssessments as any[]) m.set(normKey(a.category, a.name), a);
+    return m;
+  }, [dstAssessments]);
+
+  const preview = useMemo(() => {
+    let matched = 0;
+    let toCreate = 0;
+    for (const a of srcAssessments as any[]) {
+      if (dstByKey.has(normKey(a.category, a.name))) matched++;
+      else toCreate++;
+    }
+    return { matched, toCreate, srcCols: srcAssessments.length, dstCols: dstAssessments.length, srcScores: (srcScores as any[]).length, dstScores: (dstScores as any[]).length };
+  }, [srcAssessments, dstAssessments, srcScores, dstScores, dstByKey]);
+
+  const transfer = useMutation({
+    mutationFn: async () => {
+      const { data: u } = await supabase.auth.getUser();
+      if (!u.user) throw new Error("Not signed in");
+      if (srcNum === dstNum) throw new Error("Source and destination terms must be different.");
+      if (!srcAssessments.length) throw new Error(`Term ${srcNum} has no columns to copy.`);
+
+      // Re-fetch destination columns fresh (avoid stale preview race)
+      const { data: freshDst, error: dstErr } = await supabase
+        .from("assessments")
+        .select("*")
+        .eq("section_id", sectionId)
+        .eq("term", dstNum);
+      if (dstErr) throw dstErr;
+      const freshByKey = new Map<string, any>();
+      for (const a of freshDst ?? []) freshByKey.set(normKey(a.category, a.name), a);
+
+      // 1) Create missing columns in destination (additive — never update/delete existing)
+      const srcToDstId = new Map<string, string>();
+      let created = 0;
+      // Preserve position ordering per category: start after max existing position
+      const maxPosByCat: Record<string, number> = {};
+      for (const a of (freshDst ?? []) as any[]) {
+        maxPosByCat[a.category] = Math.max(maxPosByCat[a.category] ?? -1, Number(a.position) || 0);
+      }
+      for (const src of srcAssessments as any[]) {
+        const key = normKey(src.category, src.name);
+        const existing = freshByKey.get(key);
+        if (existing) {
+          srcToDstId.set(src.id, existing.id);
+        } else {
+          const nextPos = (maxPosByCat[src.category] ?? -1) + 1;
+          maxPosByCat[src.category] = nextPos;
+          const { data: inserted, error: insErr } = await supabase
+            .from("assessments")
+            .insert({
+              teacher_id: u.user.id,
+              section_id: sectionId,
+              term: dstNum,
+              category: src.category,
+              name: src.name,
+              highest_score: src.highest_score,
+              extra_max_scores: (src.extra_max_scores ?? []) as any,
+              additional_max_score: src.additional_max_score ?? null,
+              position: nextPos,
+              notes: src.notes ?? null,
+            })
+            .select("id")
+            .single();
+          if (insErr) throw insErr;
+          srcToDstId.set(src.id, (inserted as any).id);
+          created++;
+        }
+      }
+
+      // 2) Load ALL source scores (paginated — no 1000-row cap) + destination scores for merge decision
+      const sIds = (srcAssessments as any[]).map((a) => a.id);
+      const sScores = await fetchScoresByAssessmentIds(sIds, "student_id, assessment_id, part, score");
+      if (!sScores?.length) return { created, copied: 0, skipped: 0 };
+
+      const dIds = Array.from(srcToDstId.values());
+      const dScores = await fetchScoresByAssessmentIds(dIds, "student_id, assessment_id, part, score");
+      // Treat NULL/blank destination as fillable even in "add" mode; only skip
+      // when destination already holds a non-null value.
+      const dstNonNull = new Set(
+        (dScores ?? [])
+          .filter((r: any) => r.score !== null && r.score !== undefined)
+          .map((r: any) => `${r.student_id}::${r.assessment_id}::${Number(r.part) || 1}`),
+      );
+
+      const rows: any[] = [];
+      let skipped = 0;
+      for (const r of sScores as any[]) {
+        const destAid = srcToDstId.get(r.assessment_id);
+        if (!destAid) continue;
+        const part = Number(r.part) || 1;
+        const key = `${r.student_id}::${destAid}::${part}`;
+        if (mode === "add" && dstNonNull.has(key)) {
+          skipped++;
+          continue;
+        }
+        rows.push({
+          teacher_id: u.user.id,
+          student_id: r.student_id,
+          assessment_id: destAid,
+          part,
+          score: r.score,
+        });
+      }
+
+      // 3) Upsert in batches (upsert only — never delete)
+      const BATCH = 400;
+      for (let i = 0; i < rows.length; i += BATCH) {
+        const chunk = rows.slice(i, i + BATCH);
+        const { error: upErr } = await supabase
+          .from("student_scores")
+          .upsert(chunk, { onConflict: "student_id,assessment_id,part" });
+        if (upErr) throw upErr;
+      }
+      return { created, copied: rows.length, skipped };
+    },
+    onSuccess: ({ created, copied, skipped }) => {
+      qc.invalidateQueries({ queryKey: ["assessments", sectionId, dstNum] });
+      qc.invalidateQueries({ queryKey: ["scores", sectionId, dstNum] });
+      qc.invalidateQueries({ queryKey: ["assessments-all", sectionId] });
+      qc.invalidateQueries({ queryKey: ["scores-all", sectionId] });
+      qc.invalidateQueries({ queryKey: ["transfer-dst-scores", sectionId, dstNum] });
+      setOpen(false);
+      toast.success(
+        `Term ${srcNum} → Term ${dstNum}: created ${created} new column${created === 1 ? "" : "s"}, copied ${copied} score${copied === 1 ? "" : "s"}` +
+          (skipped ? `, skipped ${skipped} existing` : "") +
+          `. Source Term ${srcNum} untouched.`,
+      );
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const invalid = srcNum === dstNum;
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="outline" title="Copy columns + scores from one term to another (additive, never deletes)">
+          <ArrowRightLeft className="h-3 w-3 mr-1" /> Transfer Term
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Transfer / Copy Term Scores</DialogTitle>
+        </DialogHeader>
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          Copy assessment columns <span className="font-semibold">and</span> all encoded
+          scores from one term to another within this section. Nothing is deleted:
+          the source term is left untouched and existing destination data is preserved
+          (choose below whether to fill blanks only or overwrite matches).
+          Safest for your case: <span className="font-semibold">Term 1 → Term 2, Add-only</span>.
+        </p>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="From (source term)">
+            <Select value={sourceTerm} onValueChange={setSourceTerm}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="1">Term 1</SelectItem>
+                <SelectItem value="2">Term 2</SelectItem>
+                <SelectItem value="3">Term 3</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field label="To (destination term)">
+            <Select value={destTerm} onValueChange={setDestTerm}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="1">Term 1</SelectItem>
+                <SelectItem value="2">Term 2</SelectItem>
+                <SelectItem value="3">Term 3</SelectItem>
+              </SelectContent>
+            </Select>
+          </Field>
+        </div>
+        <Field label="How to handle destination scores that already exist?">
+          <Select value={mode} onValueChange={(v) => setMode(v as "add" | "overwrite")}>
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="add">Add only — fill blanks, keep existing (Recommended)</SelectItem>
+              <SelectItem value="overwrite">Overwrite — replace matching scores with source</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+        <div className="rounded border bg-muted/50 p-3 text-xs leading-relaxed">
+          <div className="font-semibold mb-1">Preview</div>
+          <div>Source Term {srcNum}: <span className="font-mono font-semibold">{preview.srcCols}</span> columns, <span className="font-mono font-semibold">{preview.srcScores}</span> encoded scores</div>
+          <div>Destination Term {dstNum}: <span className="font-mono font-semibold">{preview.dstCols}</span> columns, <span className="font-mono font-semibold">{preview.dstScores}</span> encoded scores</div>
+          <div className="mt-1">
+            {preview.srcCols === 0
+              ? "Source term is empty — nothing to copy."
+              : <><span className="font-semibold">{preview.toCreate}</span> new column(s) will be created, <span className="font-semibold">{preview.matched}</span> matched by name and reused.</>}
+          </div>
+          {invalid && <div className="text-destructive font-medium mt-1">Source and destination must be different.</div>}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+          <Button
+            disabled={transfer.isPending || invalid || preview.srcCols === 0}
+            onClick={() => {
+              if (mode === "overwrite") {
+                const ok = confirm(
+                  `Overwrite mode: matching scores in Term ${dstNum} will be REPLACED with Term ${srcNum} values. New columns will be added. Continue?`,
+                );
+                if (!ok) return;
+              } else {
+                const ok = confirm(
+                  `Copy Term ${srcNum} → Term ${dstNum}? This ADDS ${preview.toCreate} column(s) and fills blank scores only. Nothing will be deleted. Continue?`,
+                );
+                if (!ok) return;
+              }
+              transfer.mutate();
+            }}
+          >
+            {transfer.isPending ? "Copying…" : `Copy Term ${srcNum} → Term ${dstNum}`}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
