@@ -889,34 +889,6 @@ function TermGrid({
     [qc, sectionId, term],
   );
 
-  // ADDITIVE-ONLY: per-student per-term score clearer. Deletes ONLY the
-  // given student's score rows for THIS term's assessments. Assessment
-  // columns, other students, and other terms are never touched.
-  const clearStudentScores = useMutation({
-    mutationFn: async (studentId: string) => {
-      const aids = (assessments as any[]).map((a) => a.id);
-      if (!aids.length) throw new Error("No assessment columns in this term.");
-      const { error, count } = await supabase
-        .from("student_scores")
-        .delete({ count: "exact" })
-        .eq("student_id", studentId)
-        .in("assessment_id", aids);
-      if (error) throw error;
-      return count ?? 0;
-    },
-    onSuccess: (count) => {
-      qc.invalidateQueries({ queryKey: ["scores", sectionId, term] });
-      qc.invalidateQueries({ queryKey: ["scores-all", sectionId] });
-      qc.invalidateQueries({ queryKey: ["scores-checker"] });
-      toast.success(
-        count > 0
-          ? `Deleted ${count} score${count === 1 ? "" : "s"} for this student in Term ${term}`
-          : `No scores to delete for this student in Term ${term}`,
-      );
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
   // Print helper: force landscape for Term sheets (and let global beforeprint handle Ctrl+P)
   // Also hide browser header/footer text by clearing title temporarily.
   const handlePrintTerm = useCallback(() => {
@@ -1054,6 +1026,13 @@ function TermGrid({
             term={term}
           />
           <TransferTermScoresButton sectionId={sectionId} currentTerm={term} />
+          <DeleteScoresButton
+            students={students as any[]}
+            scoreMap={scoreMap}
+            byCat={byCat}
+            sectionId={sectionId}
+            term={term}
+          />
           <Button size="sm" variant="outline" onClick={toggleFullscreen} title={isFullscreen ? "Exit full screen (Esc)" : "View full screen — fits to width so no left/right scroll"}>
             {isFullscreen ? <Minimize2 className="h-4 w-4 mr-1" /> : <Maximize2 className="h-4 w-4 mr-1" />}
             {isFullscreen ? "Exit Full Screen" : "Full Screen"}
@@ -1126,7 +1105,6 @@ function TermGrid({
               trans={trans}
               onSaveScore={saveScore}
               onBulkFill={bulkFillScores}
-              onClearStudentScores={(sid) => clearStudentScores.mutate(sid)}
               onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
               onEditAssessment={(aid) => setEditingId(aid)}
               onOpenDetails={(aid) => setDetailsId(aid)}
@@ -1219,7 +1197,6 @@ function TermGrid({
                   trans={trans}
                   onSaveScore={saveScore}
                   onBulkFill={bulkFillScores}
-                  onClearStudentScores={(sid) => clearStudentScores.mutate(sid)}
                   onDeleteAssessment={(aid) => delAssessment.mutate(aid)}
                   onEditAssessment={(aid) => setEditingId(aid)}
                   onOpenDetails={(aid) => setDetailsId(aid)}
@@ -1609,6 +1586,172 @@ function TransferTermScoresButton({
           >
             {transfer.isPending ? "Copying…" : `Copy Term ${srcNum} → Term ${dstNum}`}
           </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* -------------------- Delete Scores (per-student checklist, ADDITIVE-ONLY) --------------------
+ * Lists ONLY students with encoded scores in this term. Checking names +
+ * Delete removes ONLY those students' score rows for THIS term's
+ * assessments. Assessment columns, unchecked students, and other terms
+ * are never touched. The toolbar (and this dialog) is print:hidden, so
+ * nothing appears on the printed class record.
+ */
+function DeleteScoresButton({
+  students,
+  scoreMap,
+  byCat,
+  sectionId,
+  term,
+}: {
+  students: Array<{ id: string; last_name: string; first_name: string; middle_name?: string | null; sex?: string | null }>;
+  scoreMap: Record<string, Record<string, Record<number, number | null>>>;
+  byCat: { WW: Assessment[]; PT: Assessment[]; ST: Assessment[] };
+  sectionId: string;
+  term: number;
+}) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [checked, setChecked] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (open) setChecked([]);
+  }, [open]);
+
+  // Only students WITH encoded scores in this term are listed.
+  const withScores = useMemo(() => {
+    const cats = [byCat.WW, byCat.PT, byCat.ST];
+    const list: Array<{ id: string; name: string; sex: string; count: number }> = [];
+    for (const s of students) {
+      const sScores = (scoreMap as Record<string, Record<string, Record<number, number | null>>>)[s.id] ?? {};
+      let n = 0;
+      for (const arr of cats) {
+        for (const a of arr) {
+          const rec = sScores[a.id];
+          if (!rec) continue;
+          n += Object.values(rec).filter((v) => v !== null && v !== undefined).length;
+        }
+      }
+      if (n > 0) {
+        const mid = s.middle_name ? ` ${s.middle_name}` : "";
+        list.push({
+          id: s.id,
+          name: `${s.last_name}, ${s.first_name}${mid}`.toUpperCase(),
+          sex: (s.sex ?? "M").toUpperCase(),
+          count: n,
+        });
+      }
+    }
+    // Males first, then alphabetical — same order as the class record.
+    return list.sort((a, b) => {
+      const sa = a.sex === "F" ? 1 : 0;
+      const sb = b.sex === "F" ? 1 : 0;
+      if (sa !== sb) return sa - sb;
+      return a.name.localeCompare(b.name);
+    });
+  }, [students, scoreMap, byCat]);
+
+  const allChecked = withScores.length > 0 && checked.length === withScores.length;
+
+  const toggle = (id: string) =>
+    setChecked((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+
+  const del = useMutation({
+    mutationFn: async (ids: string[]) => {
+      const aids = [...byCat.WW, ...byCat.PT, ...byCat.ST].map((a) => a.id);
+      if (!aids.length || !ids.length) return 0;
+      const { error, count } = await supabase
+        .from("student_scores")
+        .delete({ count: "exact" })
+        .in("student_id", ids)
+        .in("assessment_id", aids);
+      if (error) throw error;
+      return count ?? 0;
+    },
+    onSuccess: (count, ids) => {
+      qc.invalidateQueries({ queryKey: ["scores", sectionId, term] });
+      qc.invalidateQueries({ queryKey: ["scores-all", sectionId] });
+      qc.invalidateQueries({ queryKey: ["scores-checker"] });
+      setChecked([]);
+      toast.success(
+        `Deleted ${count} score${count === 1 ? "" : "s"} of ${ids.length} student${ids.length === 1 ? "" : "s"} in Term ${term}`,
+      );
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const label = `Term ${term}`;
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button size="sm" variant="outline" className="text-destructive hover:text-destructive" title={`Delete checked students' scores in ${label} only (columns kept)`}>
+          <Trash2 className="h-3 w-3 mr-1" /> Delete Scores
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Delete Scores — {label}</DialogTitle>
+        </DialogHeader>
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          Only students <span className="font-semibold">with encoded scores</span> in {label} are
+          listed below. Check the names, then Delete — only the checked students&apos; scores in
+          this term are removed. Columns, unchecked students, and other terms are untouched.
+        </p>
+        {!withScores.length ? (
+          <div className="rounded border bg-muted/50 p-4 text-center text-xs text-muted-foreground">
+            No students with encoded scores in {label}.
+          </div>
+        ) : (
+          <>
+            <label className="flex items-center gap-2 text-xs font-semibold border-b pb-2 cursor-pointer select-none">
+              <Checkbox
+                checked={allChecked}
+                onCheckedChange={() => setChecked(allChecked ? [] : withScores.map((s) => s.id))}
+              />
+              Select all ({withScores.length})
+            </label>
+            <div className="max-h-[320px] overflow-y-auto rounded border divide-y">
+              {withScores.map((s, i) => (
+                <label
+                  key={s.id}
+                  className="flex items-center gap-2 px-3 py-2 text-sm cursor-pointer hover:bg-muted/50 select-none"
+                >
+                  <Checkbox
+                    checked={checked.includes(s.id)}
+                    onCheckedChange={() => toggle(s.id)}
+                  />
+                  <span className="text-muted-foreground text-xs w-6">{i + 1}.</span>
+                  <span className="flex-1 font-medium">{s.name}</span>
+                  <span className="text-[11px] font-mono bg-muted rounded px-1.5 py-0.5">
+                    {s.count} score{s.count === 1 ? "" : "s"}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setOpen(false)}>
+            {withScores.length ? "Cancel" : "Close"}
+          </Button>
+          {!!withScores.length && (
+            <Button
+              variant="destructive"
+              disabled={del.isPending || !checked.length}
+              onClick={() => {
+                const ok = confirm(
+                  `Delete ALL scores of ${checked.length} checked student${checked.length === 1 ? "" : "s"} in ${label}?\n\nThis cannot be undone. Columns and unchecked students are NOT affected.`,
+                );
+                if (!ok) return;
+                del.mutate(checked);
+              }}
+            >
+              {del.isPending ? "Deleting…" : `Delete (${checked.length})`}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

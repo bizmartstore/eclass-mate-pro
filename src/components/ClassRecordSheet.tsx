@@ -17,7 +17,7 @@ import {
   type TransmutationRow,
   type Weights,
 } from "@/lib/grading";
-import { Layers, Trash2 } from "lucide-react";
+import { Layers } from "lucide-react";
 
 const cell = "border border-black px-1 py-0.5";
 const thCell = `${cell} bg-[#d9d9d9] font-semibold text-center align-middle`;
@@ -140,11 +140,6 @@ export interface ClassRecordSheetProps {
   // a fill-drag commits with ONE call instead of N single saves.
   // Existing onSaveScore behaviour is untouched.
   onBulkFill?: (targets: BulkFillTarget[]) => void | Promise<void>;
-  // ADDITIVE: per-student per-term score clearer. When provided, a small
-  // trash button (screen-only, hidden in print) appears beside each
-  // student's name to delete ONLY that student's scores in this term.
-  // Assessment columns and other students are never affected.
-  onClearStudentScores?: (studentId: string) => void;
 }
 
 export function ClassRecordSheet({
@@ -161,7 +156,6 @@ export function ClassRecordSheet({
   onEditAssessment,
   onOpenDetails,
   onBulkFill,
-  onClearStudentScores,
 }: ClassRecordSheetProps) {
   const activeCats = (["WW", "PT", "ST"] as Category[]).filter(
     (c) => c !== "ST" || weights.st > 0,
@@ -350,20 +344,6 @@ export function ClassRecordSheet({
     // Global visual row index (males block then females block).
     const globalRow = rowIndexOf(stu.id);
     const displayIdx = globalRow >= 0 ? globalRow : idx;
-    // ADDITIVE: count entered score parts for the per-student clearer.
-    const enteredCount = (["WW", "PT", "ST"] as Category[]).reduce(
-      (n, cat) =>
-        n +
-        byCat[cat].reduce((m, a) => {
-          const rec = (sScores as Record<string, PartScore>)[a.id];
-          if (!rec) return m;
-          return (
-            m +
-            Object.values(rec).filter((v) => v !== null && v !== undefined).length
-          );
-        }, 0),
-      0,
-    );
     return (
       <tr
         key={stu.id}
@@ -375,25 +355,7 @@ export function ClassRecordSheet({
             isFocused ? "bg-yellow-300 print:bg-transparent" : ""
           }`}
         >
-          <span className="inline-flex items-center gap-1">
-            <span>{formatStudentName(stu)}</span>
-            {onClearStudentScores && enteredCount > 0 && (
-              <button
-                type="button"
-                title={`Delete all ${enteredCount} score${enteredCount === 1 ? "" : "s"} of this student in ${TERM_LABELS[term - 1] ?? `Term ${term}`} (columns kept, hidden when printing)`}
-                onClick={() => {
-                  const label = TERM_LABELS[term - 1] ?? `Term ${term}`;
-                  const ok = confirm(
-                    `Delete all ${enteredCount} score${enteredCount === 1 ? "" : "s"} of ${formatStudentName(stu)} in ${label}?\n\nOnly THIS student's scores in THIS term will be removed. Assessment columns and other students are NOT affected.`,
-                  );
-                  if (ok) onClearStudentScores(stu.id);
-                }}
-                className="print:hidden inline-flex items-center justify-center rounded px-1 py-0.5 text-destructive hover:bg-destructive/10"
-              >
-                <Trash2 className="h-3 w-3" />
-              </button>
-            )}
-          </span>
+          {formatStudentName(stu)}
         </td>
         {activeCats.map((cat) => {
           if (cat === "ST") {
